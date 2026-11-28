@@ -121,6 +121,8 @@ object TxGuard {
     val CAR_BUSES = 0..3
     /** How old a gear frame may be and still say what the gear is now, in [FrameStore] ticks: 500 ms. */
     val RECENT = (FrameStore.TICKS_PER_SECOND / 2).toInt()
+    /** Gear signals that ask for a gear (DAS_gearRequest, GEAR_REQ) rather than say which one the car is in. */
+    private val REQUEST = Regex("(?i:req(uest)?)(?![a-z])")
 
     /** Messages that steer, brake, drive, restrain, cruise or carry the stalks, by their DBC name: never changed at random. */
     fun critical(messageName: String) = CRITICAL.containsMatchIn(messageName)
@@ -132,7 +134,7 @@ object TxGuard {
     }
 
     /**
-     * Whether the car says it is in Park: every decoded signal with "gear" in its name, on a car bus, from a frame
+     * Whether the car says it is in Park: every decoded signal with "gear" in its name (not a gear request), on a car bus, from a frame
      * of the last [RECENT], on its multiplexer page and with a named value, must name Park. Null when none does
      * (then nobody knows, and that is not Park).
      */
@@ -145,7 +147,7 @@ object TxGuard {
             val data = message.data
             val mux = dbc.multiplexor?.takeIf { it.fits(data.size) }?.raw(data)
             for (signal in dbc.signals) {
-                if (!signal.name.contains("gear", true) || !signal.fits(data.size)) continue
+                if (!signal.name.contains("gear", true) || REQUEST.containsMatchIn(signal.name) || !signal.fits(data.size)) continue
                 if (signal.muxValue >= 0 && mux != signal.muxValue.toLong()) continue
                 val name = signal.valueNames[signal.raw(data)] ?: continue
                 if (!parkName(name)) return false
