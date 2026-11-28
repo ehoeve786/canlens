@@ -955,6 +955,10 @@ class CoreTest {
         assertNull(TxGuard.refusal(0, 0, "VCLEFT_doorStatus", live = true, park = true))
         assertTrue(TxGuard.refusal(0, 1, "VCLEFT_doorStatus", true, true)!!.contains("bus"))
         assertTrue(TxGuard.refusal(2, 2, "VCLEFT_doorStatus", true, true)!!.contains("bus"))
+        assertTrue(TxGuard.refusal(null, 0, "VCLEFT_doorStatus", true, true)!!.contains("bus"))
+        // comma layout: vehicle 1 -> 1, chassis 3 -> 0, party 0 and Autopilot side 2 aren't the DashKit's; its own layout as it is
+        assertEquals(listOf(null, 1, null, 0), (0..3).map { TxGuard.kitBus(it, false) })
+        assertEquals(listOf(0, 1, null, null), (0..3).map { TxGuard.kitBus(it, true) })
         assertTrue(TxGuard.refusal(0, 0, null, true, true)!!.contains("DBC"))
         assertTrue(TxGuard.refusal(0, 0, "DAS_control", true, true)!!.contains("steer"))
         assertTrue(TxGuard.refusal(0, 0, "VCLEFT_doorStatus", false, true)!!.contains("live"))

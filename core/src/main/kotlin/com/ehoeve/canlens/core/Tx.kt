@@ -158,13 +158,20 @@ object TxGuard {
     }
 
     /**
-     * Why a message's frames can't be sent by the app on its own (bits walked, a frame repeated, frames replayed);
-     * null when they can: only on the bus the message was seen on, 0 or 1, only a message the DBC names and not a
-     * critical one, only with a live stream and the car in Park.
+     * The DashKit's bus (0 chassis, 1 vehicle) for a bus of the open data: the comma numbers them 0 party, 1 vehicle,
+     * 2 Autopilot side, 3 the DashKit's chassis. Null for a bus the DashKit isn't on.
      */
-    fun refusal(messageBus: Int, sendBus: Int, name: String?, live: Boolean, park: Boolean?): String? = when {
+    fun kitBus(dataBus: Int, dashKitLayout: Boolean): Int? =
+        if (dashKitLayout) dataBus.takeIf { it in 0..1 } else when (dataBus) { 1 -> 1; 3 -> 0; else -> null }
+
+    /**
+     * Why a message's frames can't be sent by the app on its own (bits walked, a frame repeated, frames replayed);
+     * null when they can: only on the DashKit bus the message was seen on ([kitBus], null if none), only a message the
+     * DBC names and not a critical one, only with a live stream and the car in Park.
+     */
+    fun refusal(messageKitBus: Int?, sendBus: Int, name: String?, live: Boolean, park: Boolean?): String? = when {
         !live -> "Only with a live stream open, so that the gear is the car's gear now."
-        messageBus != sendBus || sendBus !in 0..1 -> "Only on the bus the message was seen on, and that is bus 0 or 1."
+        messageKitBus != sendBus || sendBus !in 0..1 -> "Only on the bus the message was seen on, and that is the DashKit's chassis (0) or vehicle (1) bus."
         name == null -> "Only for messages your DBC names: an undecoded message could steer, brake or drive."
         critical(name) -> "Not offered for messages that steer, brake, drive, cruise, restrain or carry the stalks."
         park != true -> "Only while the car reports Park, from every recent decoded gear signal."
