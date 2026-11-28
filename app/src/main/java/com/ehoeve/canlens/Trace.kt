@@ -212,7 +212,7 @@ fun TraceScreen(model: AppModel, selected: FrameStore.Message?, onSelect: (Frame
                         val time = chunk.time[index]
                         val start = chunk.start(index)
                         FrameRow("%.4f".format(time / FrameStore.TICKS_PER_SECOND), message, model.dbc.decoder(message.bus, message.id)?.name,
-                            payload(chunk.blob, start, chunk.end[index] - start, chunk.changed[index].toInt(), highlight),
+                            payload(chunk.payload(index), 0, chunk.end[index] - start, chunk.changed[index].toInt(), highlight),
                             selected = row == cursorRow, onClick = { trace.cursor = time; trace.followLive = false; onSelect(message) }, onOpen = { onOpen(message) })
                     }
                 }

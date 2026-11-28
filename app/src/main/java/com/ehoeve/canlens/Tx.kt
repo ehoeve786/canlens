@@ -211,7 +211,7 @@ class TxState(context: Context, private val store: FrameStore, private val scope
 
     /** Why [message]'s frames can't be walked, repeated or replayed on [bus] right now; null when they can ([TxGuard.refusal]). */
     fun refusal(message: FrameStore.Message, bus: Int): String? = TxGuard.refusal(
-        message.bus, bus, dbc.decoder(message.bus, message.id)?.name, live.source != LiveSource.NONE,
+        message.bus, bus, dbc.decoder(message.bus, message.id)?.name, live.source != LiveSource.NONE && live.flowing,
         TxGuard.inPark(store) { dbc.decoder(it.bus, it.id) },
     )
 

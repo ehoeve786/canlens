@@ -71,6 +71,8 @@ class LiveState(
     private var sensors: PhoneSensors? = null
     /** When the stream's latest frame came in (System.nanoTime), under the store's lock. */
     private var streamNanos = 0L
+    /** Whether a frame came in during the last half second: a stream that stalled says nothing about the car now. */
+    val flowing: Boolean get() = synchronized(store) { System.nanoTime() - streamNanos < 500_000_000L }
     @Volatile private var recorder: Recorder? = null
     /** Frames in the recording's file so far: a new file starts at 3/4 of what this phone loads at once, so every file opens whole. */
     private var recordedFrames = 0L

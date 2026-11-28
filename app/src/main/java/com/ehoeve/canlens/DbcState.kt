@@ -98,15 +98,16 @@ class DbcState(
             ?: unique()[id]
     }
 
-    private var uniqueOf = 0 to emptyMap<Int, DbcMessage>()
+    private var uniqueOf: Pair<List<LoadedDbc>, Map<Int, DbcMessage>> = emptyList<LoadedDbc>() to emptyMap()
 
     /**
      * Messages that only one of the DBCs defines, whatever its bus: a frame on a bus whose DBC lacks it (the party bus
      * carries chassis messages, say) is read with it. An id that two DBCs define differently is left alone.
      */
     private fun unique(): Map<Int, DbcMessage> {
-        val stamp = files.hashCode()
-        if (uniqueOf.first != stamp) uniqueOf = stamp to files.flatMap { it.dbc.messages.values }.groupBy { it.id }
+        // the list as it is now, another object after every change (the state list's own hashCode never changes)
+        val stamp = files.toList()
+        if (uniqueOf.first !== stamp) uniqueOf = stamp to files.flatMap { it.dbc.messages.values }.groupBy { it.id }
             .filterValues { list -> list.distinctBy { it.name }.size == 1 }.mapValues { it.value.first() }
         return uniqueOf.second
     }
@@ -211,7 +212,8 @@ class DbcState(
     /** How sure the decoding of a signal is: guess, plotted or confirmed; null when not said. */
     fun status(bus: Int, id: Int, name: String): String? {
         val source = sourceBus(bus)
-        return (files.firstOrNull { it.bus == source && id in it.dbc.messages } ?: files.firstOrNull { it.bus == ALL_BUSES && id in it.dbc.messages })?.dbc?.statuses?.get(id to name)
+        return (files.firstOrNull { it.bus == source && id in it.dbc.messages } ?: files.firstOrNull { it.bus == ALL_BUSES && id in it.dbc.messages }
+            ?: files.firstOrNull { id in unique() && id in it.dbc.messages })?.dbc?.statuses?.get(id to name)
     }
 
     fun setStatus(message: FrameStore.Message, name: String, status: String?) {
@@ -246,6 +248,9 @@ class DbcState(
         if (exact >= 0) return exact
         val shared = dbcs.indexOfFirst { it.bus == ALL_BUSES && message.id in it.dbc.messages }
         if (shared >= 0) return shared
+        // read with another bus's DBC, the only one that defines it (unique()): changed there, not begun again in its own bus's
+        val defining = dbcs.filter { message.id in it.dbc.messages }
+        if (defining.distinctBy { it.dbc.messages[message.id]?.name }.size == 1) return dbcs.indexOf(defining[0])
         return dbcs.indexOfFirst { it.bus == bus }.takeIf { it >= 0 } ?: dbcs.indexOfFirst { it.bus == ALL_BUSES }
     }
 

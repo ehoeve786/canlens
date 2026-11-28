@@ -188,7 +188,7 @@ fun MessageList(model: AppModel, onFind: () -> Unit, onAuto: () -> Unit, onOpen:
             Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Column {
                     Hint(model.status, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-                    model.nextPart?.let { from -> if (!model.busy) TextButton(onClick = { model.openLogs(model.logs, from) }, Modifier.padding(start = 4.dp)) { Text("Load the next part") } }
+                    model.nextPart?.let { from -> if (!model.busy) TextButton(onClick = { model.openLogs(model.logs, from, model.nextSkip) }, Modifier.padding(start = 4.dp)) { Text("Load the next part") } }
                     if (model.busy) {
                         TextButton(onClick = { model.cancelling = true }, Modifier.padding(start = 4.dp)) { Text("Cancel") }
                         LinearProgressIndicator(Modifier.fillMaxWidth())

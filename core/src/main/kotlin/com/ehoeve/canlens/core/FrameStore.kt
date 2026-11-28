@@ -26,8 +26,8 @@ object CanId {
 
 /**
  * All frames of the open logs or the live stream, in arrival order, in fixed-size chunks of primitive arrays
- * (about 19 bytes a frame, no object per frame: the 8 payload bytes on the heap, the other 11 in buffers from [allocate],
- * which the app takes from outside its heap). One writer thread, any number of readers: a reader takes
+ * (about 19 bytes a frame, no object per frame, all of it in buffers from [allocate], which the app takes from outside
+ * its heap: the phone's memory is the limit, not the heap). One writer thread, any number of readers: a reader takes
  * [chunks] and each chunk's [Chunk.size] once and may read everything below them without locking.
  * Readers rely on the frames being in time order: a log is read as written, and a live store keeps it so (see [frame]).
  */
@@ -44,10 +44,20 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         operator fun get(i: Int): Short = b.get(i)
         operator fun set(i: Int, v: Short) { b.put(i, v) }
     }
-    class Bytes(n: Int) {
-        private val b = allocate(n)
+    class Bytes(@JvmField val size: Int) {
+        private val b = allocate(size)
         operator fun get(i: Int): Byte = b.get(i)
         operator fun set(i: Int, v: Byte) { b.put(i, v) }
+        // byte by byte at absolute places: a bulk get or put goes through the buffer's position, which readers on other threads share
+        fun get(from: Int, into: ByteArray, at: Int, length: Int) { for (k in 0 until length) into[at + k] = b.get(from + k) }
+        fun put(at: Int, from: ByteArray, offset: Int, length: Int) { for (k in 0 until length) b.put(at + k, from[offset + k]) }
+
+        /** For a scan that copies every frame, on one thread: bulk gets through a position of its own, twice as fast on a phone. */
+        fun reader() = Reader(b.duplicate())
+        class Reader(private val b: ByteBuffer) {
+            // as a Buffer: ByteBuffer's own position(Int) is missing on older Androids
+            fun get(from: Int, into: ByteArray, at: Int, length: Int) { (b as java.nio.Buffer).position(from); b.get(into, at, length) }
+        }
     }
 
     class Chunk {
@@ -57,12 +67,15 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         @JvmField val message = Shorts(CAPACITY)
         /** End of each frame's payload in [blob]; it starts where the previous one ends. */
         @JvmField val end = Ints(CAPACITY)
-        @JvmField val blob = ByteArray(CAPACITY * 8)
+        @JvmField val blob = Bytes(CAPACITY * 8)
         /** Bit b: byte b differs from the message's previous frame; bit 7 stands for byte 7 and all after it. 0 for a message's first frame. */
         @JvmField val changed = Bytes(CAPACITY)
         @Volatile @JvmField var size = 0
 
         fun start(index: Int) = if (index == 0) 0 else end[index - 1]
+
+        /** A copy of the payload of frame [index]. */
+        fun payload(index: Int): ByteArray = start(index).let { from -> ByteArray(end[index] - from).also { blob.get(from, it, 0, it.size) } }
     }
 
     class Message(val bus: Int, val id: Int, val index: Int, @JvmField val firstTime: Int) {
@@ -143,7 +156,7 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         }
         val index = chunk.size
         val start = chunk.start(index)
-        System.arraycopy(data, offset, chunk.blob, start, length)
+        chunk.blob.put(start, data, offset, length)
         chunk.time[index] = time
         chunk.message[index] = message.index.toShort()
         chunk.end[index] = start + length
@@ -198,6 +211,9 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         private val known = held.messages
         private var chunk = 0
         private var index = 0
+        private val payload = ByteArray(MAX_PAYLOAD)
+        private var reading: Chunk? = null
+        private var blob: Bytes.Reader? = null
         var micros = Long.MAX_VALUE; private set
 
         init { settle() }
@@ -213,7 +229,10 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             val message = known[from.message[index].toInt() and 0xFFFF]
             val start = from.start(index)
             val to = bus(message.bus)
-            val taken = to < 0 || sink.frame(micros, to, message.id, from.blob, start, from.end[index] - start)
+            val length = from.end[index] - start
+            if (reading !== from) { reading = from; blob = from.blob.reader() }
+            if (to >= 0) blob!!.get(start, payload, 0, length)
+            val taken = to < 0 || sink.frame(micros, to, message.id, payload, 0, length)
             index++
             settle()
             return taken
@@ -253,6 +272,7 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         var n = 0
         val wanted = message.index.toShort()
         val multiplexor = if (signal.muxValue >= 0) dbcMessage.multiplexor else null
+        val frame = ByteArray(MAX_PAYLOAD)
         for (chunk in chunks) {
             val size = chunk.size
             if (size == 0 || chunk.time[size - 1] < fromTime) continue
@@ -264,10 +284,11 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
                 val start = chunk.start(i)
                 val length = chunk.end[i] - start
                 if (!signal.fits(length)) continue
-                if (multiplexor != null && (!multiplexor.fits(length) || multiplexor.raw(chunk.blob, start) != signal.muxValue.toLong())) continue
+                chunk.blob.get(start, frame, 0, length)
+                if (multiplexor != null && (!multiplexor.fits(length) || multiplexor.raw(frame, 0) != signal.muxValue.toLong())) continue
                 if (n == times.size) { times = times.copyOf(n * 2); values = values.copyOf(n * 2) }
                 times[n] = t / TICKS_PER_SECOND.toFloat()
-                values[n] = signal.physical(signal.raw(chunk.blob, start)).toFloat()
+                values[n] = signal.physical(signal.raw(frame, 0)).toFloat()
                 n++
             }
         }
@@ -287,7 +308,7 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             val size = chunk.size
             if (size == 0 || chunk.time[0] > time) continue
             for (i in size - 1 downTo 0) {
-                if (chunk.message[i] == wanted && chunk.time[i] <= time) return chunk.blob.copyOfRange(chunk.start(i), chunk.end[i])
+                if (chunk.message[i] == wanted && chunk.time[i] <= time) return chunk.payload(i)
             }
         }
         return null
@@ -331,18 +352,20 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             val m = chunk.message[bi].toInt() and 0xFFFF
             if (m < known.size && previous[m] == null) {
                 val start = chunk.start(bi)
-                previous[m] = ByteArray(MAX_PAYLOAD).also { System.arraycopy(chunk.blob, start, it, 0, chunk.end[bi] - start) }
+                previous[m] = ByteArray(MAX_PAYLOAD).also { chunk.blob.get(start, it, 0, chunk.end[bi] - start) }
                 previousLength[m] = chunk.end[bi] - start
                 needed--
             }
             bi--
         }
+        val frame = ByteArray(MAX_PAYLOAD)
+        var blob = chunks.getOrNull(c)?.blob?.reader()
         while (c < chunks.size) {
             val chunk = chunks[c]
-            if (i >= chunk.size) { c++; i = 0; continue }
+            if (i >= chunk.size) { c++; i = 0; blob = chunks.getOrNull(c)?.blob?.reader(); continue }
             if (chunk.time[i] > toTime) break
             val m = chunk.message[i].toInt() and 0xFFFF
-            if (m < known.size) flips(chunk, i, m, known, result, previous, previousLength, true)
+            if (m < known.size) flips(chunk, blob!!, frame, i, m, known, result, previous, previousLength, true)
             i++
         }
         for (m in known.indices) {
@@ -362,32 +385,35 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         val previous = arrayOfNulls<ByteArray>(known.size)
         val previousLength = IntArray(known.size)
         val wanted = only?.index ?: -1
+        val frame = ByteArray(MAX_PAYLOAD)
         for (chunk in held.chunks) {
+            val blob = chunk.blob.reader()
             for (i in 0 until chunk.size) {
                 val m = chunk.message[i].toInt() and 0xFFFF
-                if (m < known.size && (wanted < 0 || m == wanted)) flips(chunk, i, m, known, result, previous, previousLength, chunk.time[i] in fromTime..toTime)
+                if (m < known.size && (wanted < 0 || m == wanted)) flips(chunk, blob, frame, i, m, known, result, previous, previousLength, chunk.time[i] in fromTime..toTime)
             }
         }
         return result
     }
 
-    /** Counts frame [i]'s bit flips against its message's frame before it, as [inside] the window or outside it. */
-    private fun flips(chunk: Chunk, i: Int, m: Int, known: Array<Message>, result: Array<BitActivity?>, previous: Array<ByteArray?>,
+    /** Counts frame [i]'s bit flips against its message's frame before it, as [inside] the window or outside it. [frame] is room to read it into. */
+    private fun flips(chunk: Chunk, blob: Bytes.Reader, frame: ByteArray, i: Int, m: Int, known: Array<Message>, result: Array<BitActivity?>, previous: Array<ByteArray?>,
                       previousLength: IntArray, inside: Boolean) {
         val start = chunk.start(i)
         val length = chunk.end[i] - start
+        blob.get(start, frame, 0, length)
         val last = previous[m] ?: ByteArray(MAX_PAYLOAD).also { previous[m] = it }
         val activity = result[m] ?: BitActivity(known[m], MAX_PAYLOAD * 8).also { result[m] = it }
         val counts = if (inside) activity.inside else activity.outside
         if (inside) activity.frames++
         for (b in 0 until minOf(length, previousLength[m])) {
-            var changed = (chunk.blob[start + b].toInt() xor last[b].toInt()) and 0xFF
+            var changed = (frame[b].toInt() xor last[b].toInt()) and 0xFF
             while (changed != 0) {
                 counts[b * 8 + Integer.numberOfTrailingZeros(changed)]++
                 changed = changed and (changed - 1)
             }
         }
-        System.arraycopy(chunk.blob, start, last, 0, length)
+        System.arraycopy(frame, 0, last, 0, length)
         previousLength[m] = length
     }
 
@@ -403,19 +429,22 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         val windows = arrayOfNulls<Array<IntArray?>>(known.size)
         val previous = arrayOfNulls<ByteArray>(known.size)
         val previousLength = IntArray(known.size)
+        val frame = ByteArray(MAX_PAYLOAD)
         for (chunk in held.chunks) {
+            val blob = chunk.blob.reader()
             for (i in 0 until chunk.size) {
                 val m = chunk.message[i].toInt() and 0xFFFF
                 if (m >= known.size) continue
                 val start = chunk.start(i)
                 val length = chunk.end[i] - start
+                blob.get(start, frame, 0, length)
                 val last = previous[m] ?: ByteArray(MAX_PAYLOAD).also { previous[m] = it; total[m] = IntArray(MAX_PAYLOAD * 8) }
                 val t = chunk.time[i]
                 // the latest window started by now; earlier ones still open overlap it, and count the flip too
                 var w = java.util.Arrays.binarySearch(starts, t).let { if (it < 0) -it - 2 else it }
                 if (w >= 0 && t > starts[w] + span) w = -1
                 for (b in 0 until minOf(length, previousLength[m])) {
-                    var changed = (chunk.blob[start + b].toInt() xor last[b].toInt()) and 0xFF
+                    var changed = (frame[b].toInt() xor last[b].toInt()) and 0xFF
                     while (changed != 0) {
                         val bit = b * 8 + Integer.numberOfTrailingZeros(changed)
                         total[m]!![bit]++
@@ -427,7 +456,7 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
                         changed = changed and (changed - 1)
                     }
                 }
-                System.arraycopy(chunk.blob, start, last, 0, length)
+                System.arraycopy(frame, 0, last, 0, length)
                 previousLength[m] = length
             }
         }
@@ -438,11 +467,15 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
     fun replay(sink: FrameSink) {
         val held = held
         val known = held.messages
+        val frame = ByteArray(MAX_PAYLOAD)
         for (chunk in held.chunks) {
+            val blob = chunk.blob.reader()
             for (i in 0 until chunk.size) {
                 val m = known.getOrNull(chunk.message[i].toInt() and 0xFFFF) ?: continue
                 val start = chunk.start(i)
-                if (!sink.frame(originMicros + chunk.time[i] * MICROS_PER_TICK, m.bus, m.id, chunk.blob, start, chunk.end[i] - start)) return
+                val length = chunk.end[i] - start
+                blob.get(start, frame, 0, length)
+                if (!sink.frame(originMicros + chunk.time[i] * MICROS_PER_TICK, m.bus, m.id, frame, 0, length)) return
             }
         }
     }
@@ -469,7 +502,7 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
                 val start = chunk.start(lastIndex[m])
                 val length = result.length[m]
                 if (chunk.end[lastIndex[m]] - start != length) continue
-                System.arraycopy(chunk.blob, start, result.data[m], k * length, length)
+                chunk.blob.get(start, result.data[m], k * length, length)
                 result.valid[m][k] = true
             }
             k++
@@ -501,7 +534,7 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
                 if (chunk.message[i] != wanted) continue
                 if (n == times.size) { times = times.copyOf(n * 2); data = data.copyOf(n * 2 * length) }
                 val start = chunk.start(i)
-                System.arraycopy(chunk.blob, start, data, n * length, minOf(length, chunk.end[i] - start))
+                chunk.blob.get(start, data, n * length, minOf(length, chunk.end[i] - start))
                 times[n++] = chunk.time[i]
             }
         }
@@ -541,7 +574,7 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             if (position[m] < 0) continue
             val chunk = all[position[m] ushr CHUNK_BITS]
             val i = position[m] and CAPACITY - 1
-            add(known[m], chunk.time[i], chunk.blob.copyOfRange(chunk.start(i), chunk.end[i]), chunk.changed[i].toInt() and 0xFF, count[m].toLong())
+            add(known[m], chunk.time[i], chunk.payload(i), chunk.changed[i].toInt() and 0xFF, count[m].toLong())
         }
         return result
     }
@@ -609,12 +642,17 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             }
             scanned = all
             val known = held.messages
+            val frame = ByteArray(MAX_PAYLOAD)
             for (c in doneChunk until all.size) {
                 val chunk = all[c]
+                val blob = chunk.blob.reader()
                 for (i in (if (c == doneChunk) doneIndex else 0) until sizes[c]) {
                     val m = chunk.message[i].toInt() and 0xFFFF
+                    if (m >= known.size) continue
                     val start = chunk.start(i)
-                    if (m >= known.size || !filter.test(known[m], chunk.time[i], chunk.blob, start, chunk.end[i] - start, chunk.changed[i].toInt() and 0xFF)) continue
+                    val length = chunk.end[i] - start
+                    blob.get(start, frame, 0, length)
+                    if (!filter.test(known[m], chunk.time[i], frame, 0, length, chunk.changed[i].toInt() and 0xFF)) continue
                     if (count == picked.size) picked = picked.copyOf(count * 2)
                     picked[count++] = c shl CHUNK_BITS or i
                 }
@@ -635,14 +673,18 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         val withEarlier = BooleanArray(terms.size)
         val held = held
         val known = held.messages
+        val frame = ByteArray(MAX_PAYLOAD)
         for (chunk in held.chunks) {
+            val blob = chunk.blob.reader()
             for (i in 0 until chunk.size) {
                 val m = chunk.message[i].toInt() and 0xFFFF
                 if (m >= known.size) continue
                 val start = chunk.start(i)
+                val length = chunk.end[i] - start
+                blob.get(start, frame, 0, length)
                 var all = true
                 for (term in terms.indices) {
-                    if (filter.test(term, known[m], chunk.time[i], chunk.blob, start, chunk.end[i] - start, chunk.changed[i].toInt() and 0xFF)) alone[term] = true else all = false
+                    if (filter.test(term, known[m], chunk.time[i], frame, 0, length, chunk.changed[i].toInt() and 0xFF)) alone[term] = true else all = false
                     if (all) withEarlier[term] = true
                 }
             }
@@ -659,11 +701,9 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
     companion object {
         const val CHUNK_BITS = 18
         const val CAPACITY = 1 shl CHUNK_BITS
-        /** Heap one [Chunk] takes: its 8 payload bytes a frame. */
-        const val CHUNK_BYTES = CAPACITY * 8L
-        /** What it takes from [allocate]: time, message, end and the change mask, 11 bytes a frame. */
-        const val CHUNK_BUFFER_BYTES = CAPACITY * 11L
-        /** Where a chunk's other arrays are kept: the heap here; the app sets memory outside its heap (shared memory). */
+        /** What one [Chunk] takes from [allocate]: 8 payload bytes, time, message, end and the change mask, 19 bytes a frame. */
+        const val CHUNK_BUFFER_BYTES = CAPACITY * 19L
+        /** Where a chunk's arrays are kept: the heap here; the app sets memory outside its heap (shared memory). */
         @Volatile @JvmStatic var allocate: (Int) -> ByteBuffer = { ByteBuffer.allocate(it) }
         const val MAX_PAYLOAD = 64
         const val MICROS_PER_TICK = 100L

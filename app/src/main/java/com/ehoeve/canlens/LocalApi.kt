@@ -86,6 +86,12 @@ class LocalApi(private val model: AppModel, private val context: Context, prefer
         val uri = existing ?: resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, TOKEN_FILE); put(MediaStore.Downloads.MIME_TYPE, "text/plain"); put(MediaStore.Downloads.RELATIVE_PATH, folder)
         }) ?: return
+        // an earlier install's file isn't this one's to write over, and MediaStore names the new one "api-token (1).txt"
+        if (existing == null && context.displayName(uri) != TOKEN_FILE) {
+            resolver.delete(uri, null, null)
+            model.status = "Delete Download/CANLens/$TOKEN_FILE (an earlier install's) and reopen CANLens: the API's new token can't be written over it"
+            return
+        }
         resolver.openOutputStream(uri, "wt")?.use { it.write(token.toByteArray()) }
     }
 

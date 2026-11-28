@@ -150,7 +150,10 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
     /** Frames go without waiting for an answer each; arming and disarming are confirmed. */
     override fun send(line: String) {
         // only the line's end goes: a password may end in spaces
-        if (connected) write(transmit, line.removeSuffix("\n").toByteArray(Charsets.UTF_8), !line.startsWith("T,"))
+        if (!connected) return
+        // as on USB: arming and disarming go ahead of anything still waiting (dropped), so a full queue can't drop them
+        if (line == DashKitLine.ARM || line == DashKitLine.DISARM) synchronized(waiting) { waiting.clear() }
+        write(transmit, line.removeSuffix("\n").toByteArray(Charsets.UTF_8), !line.startsWith("T,"))
     }
 
     /** Once a second while connected: keeps the firmware armed, reads its status, and now and then says the app is alive. */

@@ -1041,6 +1041,7 @@ class CoreTest {
         assertEquals(1_000L + 0x100 + 0x10, clock.micros(0x10L, 2_000))               // wrapped
         assertEquals(1_000L + 0x80, clock.micros(0xFFFFFF80L, 3_000))                  // late, from before the wrap
         assertEquals(1_000L + 0x100 + 0x20, clock.micros(0x20L, 4_000))                // and on again
+        assertEquals(1_000L + 0x100 + 0x20 + 2_400_000_000L, clock.micros(0x20L + 2_400_000_000L, 4_000 + 2_400_000_000L))   // 40 min of silence: no wrap
     }
 
     @Test fun dashKitLinesWithImpossibleIdsAreSkipped() {
