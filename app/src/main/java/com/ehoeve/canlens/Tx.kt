@@ -211,9 +211,12 @@ class TxState(context: Context, private val store: FrameStore, private val scope
         }
     }
 
+    /** The DashKit's bus [message] was seen on (0 chassis, 1 vehicle), null if the DashKit isn't on it. */
+    fun kitBus(message: FrameStore.Message): Int? = TxGuard.kitBus(message.bus, dbc.dashKitLayout)
+
     /** Why [message]'s frames can't be walked, repeated or replayed on [bus] right now; null when they can ([TxGuard.refusal]). */
     fun refusal(message: FrameStore.Message, bus: Int): String? = TxGuard.refusal(
-        message.bus, bus, dbc.decoder(message.bus, message.id)?.name, live.source != LiveSource.NONE && live.flowing,
+        kitBus(message), bus, dbc.decoder(message.bus, message.id)?.name, live.source != LiveSource.NONE && live.flowing,
         TxGuard.inPark(store) { dbc.decoder(it.bus, it.id) },
     )
 
@@ -235,7 +238,7 @@ class TxState(context: Context, private val store: FrameStore, private val scope
 @Composable
 fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onClose: () -> Unit) {
     val tx = model.tx
-    var bus by remember { mutableIntStateOf(if (message.bus in 0..1) message.bus else 0) }
+    var bus by remember { mutableIntStateOf(tx.kitBus(message) ?: 1) }
     var hex by remember { mutableStateOf(hexBytes(frame ?: message.data)) }
     var period by remember { mutableStateOf("100") }
     var confirming by remember { mutableStateOf<String?>(null) }
@@ -266,8 +269,8 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
             }
             if (tx.note.isNotEmpty()) Text(tx.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Hint("On bus")
-                for (choice in 0..1) FilterChip(selected = bus == choice, onClick = { bus = choice }, label = { Text(choice.toString()) })
+                Hint("DashKit bus")
+                for (choice in 0..1) FilterChip(selected = bus == choice, onClick = { bus = choice }, label = { Text(if (choice == 0) "0 chassis" else "1 vehicle") })
             }
             OutlinedTextField(hex, { hex = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Data, hex") }, isError = data == null, textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = MONO))
             Hint("Sent as written: a counter or checksum in it is not updated, so a module that checks them ignores the frame. The DashKit sends an id the car also sends only right after the car's own frame, and gives up if no such moment comes.")
