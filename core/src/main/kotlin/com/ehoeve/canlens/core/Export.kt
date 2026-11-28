@@ -22,6 +22,7 @@ object Export {
             }
         }
         var written = 0
+        val frame = ByteArray(FrameStore.MAX_PAYLOAD)
         for (row in 0 until rows.size) {
             val position = rows.position(row)
             val chunk = rows.chunks[position ushr FrameStore.CHUNK_BITS]
@@ -33,10 +34,13 @@ object Export {
             notesUpTo(time)
             line.setLength(0)
             if (csv) {
-                line.appendSeconds(time * FrameStore.MICROS_PER_TICK).append(",0x").append(Integer.toHexString(message.id)).append(',').append(message.bus).append(",0x")
+                line.appendSeconds(time * FrameStore.MICROS_PER_TICK).append(",0x").append(Integer.toHexString(CanId.raw(message.id))).append(',').append(message.bus).append(",0x")
                 for (i in start until chunk.end[index]) line.append(HEX[chunk.blob[i].toInt() shr 4 and 15]).append(HEX[chunk.blob[i].toInt() and 15])
                 line.append('\n')
-            } else line.appendCandump(store.originMicros + time * FrameStore.MICROS_PER_TICK, message.bus, message.id, chunk.blob, start, chunk.end[index] - start)
+            } else {
+                chunk.blob.get(start, frame, 0, chunk.end[index] - start)
+                line.appendCandump(store.originMicros + time * FrameStore.MICROS_PER_TICK, message.bus, message.id, frame, 0, chunk.end[index] - start)
+            }
             out.append(line)
             written++
         }

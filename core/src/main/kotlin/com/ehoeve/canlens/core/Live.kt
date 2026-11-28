@@ -283,21 +283,16 @@ object DashKitLine {
 
 /**
  * The DashKit's frame times (µs since its boot, 32 bits) on the phone's clock: the first frame of a connection sets
- * the offset, so frames keep the spacing they had on the bus whatever the link does to them; wraps (every 71.6 min)
- * are counted. The two clocks drift apart by well under a second an hour.
+ * the offset, so frames keep the spacing they had on the bus whatever the link does to them; of the clock's laps
+ * (it wraps every 71.6 min) a frame is on the one that puts it nearest its arrival, however long the bus was silent.
+ * The two clocks drift apart by well under a second an hour.
  */
 class DeviceClock {
-    private var last = -1L
-    private var wraps = 0L
-    private var offset = 0L
+    private var offset = Long.MIN_VALUE
 
     fun micros(device: Long, arrival: Long): Long {
-        if (last < 0) offset = arrival - device
-        else if (device < last && last - device > 0x80000000L) wraps += 0x100000000L
-        // a frame from just before the last wrap, arriving after one from just after it: the earlier lap
-        else if (device > last && device - last > 0x80000000L) return device + wraps - 0x100000000L + offset
-        last = device
-        return device + wraps + offset
+        if (offset == Long.MIN_VALUE) offset = arrival - device
+        return device + offset + Math.floorDiv(arrival - device - offset + 0x80000000L, 0x100000000L) * 0x100000000L
     }
 }
 

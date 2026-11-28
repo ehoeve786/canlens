@@ -316,19 +316,21 @@ object Analysis {
         // first the chosen bit's flips, then every other bit's against them
         fun walk(visit: (m: Int, b: Int, time: Int) -> Unit) {
             previousLength.fill(0)
-            for (chunk in store.chunks) for (i in 0 until chunk.size) {
+            val frame = ByteArray(FrameStore.MAX_PAYLOAD)
+            for (chunk in store.chunks) { val blob = chunk.blob.reader(); for (i in 0 until chunk.size) {
                 val m = chunk.message[i].toInt() and 0xFFFF
                 if (m >= known.size) continue
                 val start = chunk.start(i)
                 val length = chunk.end[i] - start
+                blob.get(start, frame, 0, length)
                 val last = previous[m]
                 for (byte in 0 until minOf(length, previousLength[m])) {
-                    var changed = (chunk.blob[start + byte].toInt() xor last[byte].toInt()) and 0xFF
+                    var changed = (frame[byte].toInt() xor last[byte].toInt()) and 0xFF
                     while (changed != 0) { val b = Integer.numberOfTrailingZeros(changed); visit(m, byte * 8 + b, chunk.time[i]); changed = changed and (changed - 1) }
                 }
-                System.arraycopy(chunk.blob, start, last, 0, length)
+                System.arraycopy(frame, 0, last, 0, length)
                 previousLength[m] = length
-            }
+            } }
         }
         walk { m, b, time -> if (m == message.index && b == bit) times += time }
         if (times.size < 2) return emptyList()
@@ -423,7 +425,7 @@ object Analysis {
                 var t = times[s]!!
                 if (n[s] == t.size) { t = t.copyOf(n[s] * 2); times[s] = t; data[s] = data[s]!!.copyOf(n[s] * 2 * length) }
                 val start = chunk.start(i)
-                System.arraycopy(chunk.blob, start, data[s]!!, n[s] * length, minOf(length, chunk.end[i] - start))
+                chunk.blob.get(start, data[s]!!, n[s] * length, minOf(length, chunk.end[i] - start))
                 t[n[s]++] = chunk.time[i]
             }
         }

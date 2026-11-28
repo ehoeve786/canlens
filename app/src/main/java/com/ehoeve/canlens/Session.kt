@@ -67,6 +67,8 @@ class SessionState(private val model: AppModel, private val context: Context, pr
      * null when the logs were loaded from their start. Set by [AppModel] whenever logs are opened, closed or a stream starts.
      */
     var part: Long? = null
+    /** With [part]: how many frames at that very time the part before it holds (the `skip` of [AppModel.openLogs]). */
+    var partSkip = 0
 
     fun save() {
         if (model.busy) return   // half-loaded data is not the session
@@ -76,9 +78,11 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         val plot = model.plot
         val json = JSONObject()
             .put("logs", JSONArray(model.logs.ifEmpty { listOfNotNull(model.live.recorded) }.map { it.toString() }))
-            .put("merged", JSONArray(model.mergedLogs.map { it.toString() }))
+            .put("merged", JSONArray(model.mergedLogs.flatten().map { it.toString() }))
+            .put("mergedSizes", JSONArray(model.mergedLogs.map { it.size }))
             // the markers' times are in the part's own: the same part comes back
             .put("from", part?.takeIf { model.logs.isNotEmpty() } ?: JSONObject.NULL)
+            .put("skip", partSkip)
             // a plotted Decode suggestion isn't in any DBC: it can't come back
             .put("plots", JSONArray(plot.keys.filter { it !in plot.unsaved }.map { JSONObject().put("bus", it.bus).put("id", it.id).put("signal", it.signal) }))
             .put("markers", JSONArray(trace.markers.map { JSONObject().put("time", it.time).put("note", it.note) }))
@@ -170,7 +174,12 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         if (starting) preferences.edit().putBoolean(RESTORING, true).commit()
         val merged = uris("merged")
         val from = if (json.isNull("from")) null else json.optLong("from")
-        model.openLogs(logs, from) { if (merged.isEmpty() || model.store.frameCount == 0L) settle() else model.mergeLogs(merged, settle) }
+        // each merge again on its own, for its own buses and clock shift; a session from before has them as one
+        val sizes = json.optJSONArray("mergedSizes")?.let { list -> List(list.length()) { list.getInt(it) } } ?: listOfNotNull(merged.size.takeIf { it > 0 })
+        var at = 0
+        val merges = sizes.map { size -> merged.subList(at, at + size).also { at += size } }
+        fun merge(index: Int) { if (index == merges.size || model.store.frameCount == 0L) settle() else model.mergeLogs(merges[index], true) { merge(index + 1) } }
+        model.openLogs(logs, from, json.optInt("skip")) { merge(0) }
     }
 
     /** Puts back what was set up; runs after the session's logs are loaded, when every part has been reset for them. */

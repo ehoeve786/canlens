@@ -34,17 +34,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val context: Context get() = getApplication()
     private val preferences = application.getSharedPreferences("canlens", Context.MODE_PRIVATE)
 
-    /** As many chunks as 40 % of the heap holds: the rest is room for decoding, plotting and merging what is loaded. */
-    // frames: their payloads take 2/5 of the heap; their other arrays live outside it (shared memory), a quarter of what the
-    // phone has free at most
+    /** As many chunks as a quarter of what the phone has free holds: a merge holds its frames twice for a while. */
+    // frames live outside the heap (shared memory), so the heap is all room for decoding and plotting what is loaded
     private val maxChunks = run {
         FrameStore.allocate = { size -> android.os.SharedMemory.create(null, size).use { it.mapReadWrite() } }  // the mapping outlives the closed descriptor
         val free = android.app.ActivityManager.MemoryInfo().also { (application.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }.availMem
-        minOf(Runtime.getRuntime().maxMemory() * 2 / 5 / FrameStore.CHUNK_BYTES, free / 4 / FrameStore.CHUNK_BUFFER_BYTES).toInt().coerceAtLeast(8)
+        (free / 4 / FrameStore.CHUNK_BUFFER_BYTES).toInt().coerceAtLeast(8)
     }
     val store = FrameStore(maxChunks)
     /** Where the open logs stopped loading (source clock), so the next part can be loaded; null when they loaded whole. */
     var nextPart: Long? by mutableStateOf(null); private set
+    /** How many frames stamped [nextPart] the open part holds already: the next part reads past that many. */
+    var nextSkip = 0; private set
     /** Set by Cancel while logs load: the reading stops, and what was read so far stays. */
     @Volatile var cancelling = false
     /** Goes up whenever the store's content changed; composables read it to refresh. */
@@ -63,9 +64,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val api = LocalApi(this, application, preferences).also { it.start() }
     val session = SessionState(this, application, preferences)
 
-    /** The log files the open data came from, and those merged onto its timeline after them; a session reopens both. */
+    /** The log files the open data came from, and those merged onto its timeline after them, merge by merge; a session reopens both. */
     var logs: List<Uri> = emptyList(); private set
-    var mergedLogs: List<Uri> = emptyList(); private set
+    var mergedLogs: List<List<Uri>> = emptyList(); private set
 
     /** Another log to compare with, summed up bit by bit, and the same summary of the open data. */
     var other by mutableStateOf<BitSummary?>(null); private set
@@ -86,10 +87,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** [then] runs once the logs are loaded and every part was reset for them. */
-    fun openLogs(uris: List<Uri>, from: Long? = null, then: () -> Unit = {}) {
+    fun openLogs(uris: List<Uri>, from: Long? = null, skip: Int = 0, then: () -> Unit = {}) {
         if (uris.isEmpty() || busy) return
         keepReadable(uris)
-        logs = uris; mergedLogs = emptyList(); session.part = from
+        logs = uris; mergedLogs = emptyList(); session.part = from; session.partSkip = skip
         live.stop()
         clearCompare()
         busy = true
@@ -97,6 +98,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             val problems = ArrayList<String>()
             val notes = ArrayList<Pair<Long, String>>()
             var stopped = false
+            var atEnd = 0
             var dashKit = emptyList<Pair<String, Uri>>()
             withContext(Dispatchers.IO) {
                 store.clear()
@@ -104,7 +106,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 // the next part of a log too big to load at once: the frames before [from] are read past; Cancel stops the reading
                 cancelling = false
                 var read = 0L
-                val sink = FrameSink { time, bus, id, data, offset, length -> read++; !cancelling && ((from != null && time < from) || store.frame(time, bus, id, data, offset, length)) }
+                // [from] is a tick of the part before, which holds the first [skip] frames of that tick
+                var skipping = skip
+                val sink = FrameSink { time, bus, id, data, offset, length ->
+                    read++
+                    if (cancelling) false
+                    else if (from != null && (time < from || (time < from + FrameStore.MICROS_PER_TICK && skipping-- > 0))) true
+                    else { val last = store.lastTime; store.frame(time, bus, id, data, offset, length).also { if (it) atEnd = if (store.lastTime == last) atEnd + 1 else 1 } }
+                }
                 // route segments in order: natural sort puts --2-- before --10--
                 val picked = uris.map { context.displayName(it) to it }.sortedWith { a, b -> naturalCompare(a.first, b.first) }
                 // a DashKit's log (no Autopilot side, bus 2) picked with the comma's is read after them, on the comma's numbering
@@ -142,6 +151,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // after Cancel too the rest can be loaded as the next part: from the last frame kept, or from where this part began
             val end = if (store.frameCount > 0) store.originMicros + store.lastTime * FrameStore.MICROS_PER_TICK else from
             nextPart = if (store.truncated || stopped) end else null
+            // a part that kept nothing starts the next one where it began itself
+            nextSkip = if (store.frameCount > 0) atEnd else skip
             // a DashKit's log has no Autopilot side (bus 2): its buses are the DashKit's, and the DBCs take their buses for that
             if (store.frameCount > 0) dbc.dashKitLayout = store.messages.none { sourceBus(it.bus) == 2 }
             reset(store.firstTime, false, ChartView(seconds(store.firstTime), seconds(store.lastTime)))
@@ -201,9 +212,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /**
      * Adds the frames of [uris] to the open data, in time order with it. Their clock is matched to the open data's by
      * the frames both recorded; their buses are numbered from [MERGED_BUS] up (then 2 × [MERGED_BUS], ...) so the
-     * recordings stay apart, and are decoded like the bus they came from.
+     * recordings stay apart, and are decoded like the bus they came from. A session's merge ([restoring]) that fails
+     * keeps its place, so the merges after it keep their buses.
      */
-    fun mergeLogs(uris: List<Uri>, then: () -> Unit = {}) {
+    fun mergeLogs(uris: List<Uri>, restoring: Boolean = false, then: () -> Unit = {}) {
         if (uris.isEmpty() || busy || store.frameCount == 0L) return
         keepReadable(uris)
         busy = true
@@ -228,7 +240,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             result.onSuccess { (moved, matched, added) ->
-                mergedLogs = mergedLogs + uris
+                mergedLogs = mergedLogs + listOf(uris)
                 // time 0 moved if the merged log starts earlier: everything noted in the old times moves along
                 trace.cursor += moved
                 trace.markA = trace.markA?.plus(moved); trace.markB = trace.markB?.plus(moved)
@@ -238,7 +250,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 status = "$added frames merged as bus $busOffset and up. " +
                     (if (matched != null) "Clocks matched on shared frames: the merged log was moved by %+.3f s.".format(matched / 1e6) else "No shared frames to match the clocks on, so the times are as recorded.") +
                     if (store.truncated || cut) "\nMemory limit reached: the end is missing." else ""
-            }.onFailure { status = "Merge: ${it.message ?: it.javaClass.simpleName}" }
+            }.onFailure {
+                if (restoring) mergedLogs = mergedLogs + listOf(uris)
+                status = "Merge: ${it.message ?: it.javaClass.simpleName}"
+            }
             busy = false
             revision++
             then()
@@ -365,7 +380,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         val f = list.getJSONObject(i)
                         val name = f.optString("name")
                         val s = field(f.optString("field")) ?: continue
-                        if (name.isBlank() || name == "unclear" || (s.message.id to name.lowercase()) in shared) continue
+                        // a name with no letter or digit a DBC name can hold is no name
+                        if (!Regex("[A-Za-z0-9]").containsMatchIn(name) || name == "unclear" || (s.message.id to name.lowercase()) in shared) continue
                         val values = f.optJSONObject("values")?.let { v -> v.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to v.getString(k) } }.toMap() }.orEmpty()
                         val same = f.optJSONArray("same")?.let { a -> (0 until a.length()).mapNotNull { field(a.getString(it)) } }.orEmpty()
                         signals.nameField(s, name, values, same)
@@ -373,7 +389,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 "Claude named $named fields of ${events.size} events: check them on a plot before you add them"
-            }.getOrElse { "Claude: ${it.message ?: it.javaClass.simpleName}" }
+            }.getOrElse {
+                // not answered: the next decode asks about them again
+                asked -= events.values.map { fields -> fields.joinToString { f -> signals.key(f) } }
+                "Claude: ${it.message ?: it.javaClass.simpleName}"
+            }
         }
     }
 
