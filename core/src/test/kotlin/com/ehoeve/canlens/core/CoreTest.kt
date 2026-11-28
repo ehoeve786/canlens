@@ -910,6 +910,15 @@ class CoreTest {
         assertEquals(listOf(0x20), store.latest(null, Filter.compile("len=1", store.messages) { null }).map { it.message.id })
     }
 
+    @Test fun variableDlcMarksRemovedAndAddedBytesAsChanged() {
+        val store = FrameStore()
+        store.frame(0, 0, 0x10, byteArrayOf(0, 1, 2, 3, 4, 5, 6, 7), 0, 8)
+        store.frame(1_000, 0, 0x10, byteArrayOf(0), 0, 1)
+        assertEquals(0xFE, store.chunks[0].changed[1].toInt() and 0xFF)
+        store.frame(2_000, 0, 0x10, byteArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), 0, 10)
+        assertEquals(0xFE, store.chunks[0].changed[2].toInt() and 0xFF)
+    }
+
     @Test fun theWifiLinkLogMetricsAndBluetoothStatus() {
         val status = DashKitStatus()
         status.read("G,I (1234) main: DashKit firmware ready ")

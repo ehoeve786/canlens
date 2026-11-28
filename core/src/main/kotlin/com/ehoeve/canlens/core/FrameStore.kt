@@ -163,7 +163,11 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         val previous = message.data
         var changed = 0
         if (message.count > 0) {
-            for (b in 0 until length) if (b >= previous.size || data[offset + b] != previous[b]) changed = changed or (1 shl minOf(b, 7))
+            for (b in 0 until maxOf(length, previous.size)) {
+                val current = if (b < length) data[offset + b].toInt() and 0xFF else 0
+                val before = if (b < previous.size) previous[b].toInt() and 0xFF else 0
+                if (current != before) changed = changed or (1 shl minOf(b, 7))
+            }
         }
         chunk.changed[index] = changed.toByte()
         chunk.size = index + 1
@@ -402,17 +406,23 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         val start = chunk.start(i)
         val length = chunk.end[i] - start
         blob.get(start, frame, 0, length)
+        val first = previous[m] == null
         val last = previous[m] ?: ByteArray(MAX_PAYLOAD).also { previous[m] = it }
         val activity = result[m] ?: BitActivity(known[m], MAX_PAYLOAD * 8).also { result[m] = it }
         val counts = if (inside) activity.inside else activity.outside
         if (inside) activity.frames++
-        for (b in 0 until minOf(length, previousLength[m])) {
-            var changed = (frame[b].toInt() xor last[b].toInt()) and 0xFF
-            while (changed != 0) {
-                counts[b * 8 + Integer.numberOfTrailingZeros(changed)]++
-                changed = changed and (changed - 1)
+        if (!first) {
+            for (b in 0 until maxOf(length, previousLength[m])) {
+                val current = if (b < length) frame[b].toInt() and 0xFF else 0
+                val before = if (b < previousLength[m]) last[b].toInt() and 0xFF else 0
+                var changed = (current xor before) and 0xFF
+                while (changed != 0) {
+                    counts[b * 8 + Integer.numberOfTrailingZeros(changed)]++
+                    changed = changed and (changed - 1)
+                }
             }
         }
+        if (length < previousLength[m]) java.util.Arrays.fill(last, length, previousLength[m], 0)
         System.arraycopy(frame, 0, last, 0, length)
         previousLength[m] = length
     }
@@ -438,24 +448,30 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
                 val start = chunk.start(i)
                 val length = chunk.end[i] - start
                 blob.get(start, frame, 0, length)
+                val first = previous[m] == null
                 val last = previous[m] ?: ByteArray(MAX_PAYLOAD).also { previous[m] = it; total[m] = IntArray(MAX_PAYLOAD * 8) }
                 val t = chunk.time[i]
                 // the latest window started by now; earlier ones still open overlap it, and count the flip too
                 var w = java.util.Arrays.binarySearch(starts, t).let { if (it < 0) -it - 2 else it }
                 if (w >= 0 && t > starts[w] + span) w = -1
-                for (b in 0 until minOf(length, previousLength[m])) {
-                    var changed = (frame[b].toInt() xor last[b].toInt()) and 0xFF
-                    while (changed != 0) {
-                        val bit = b * 8 + Integer.numberOfTrailingZeros(changed)
-                        total[m]!![bit]++
-                        var j = w
-                        while (j >= 0 && t <= starts[j] + span) {
-                            (windows[m] ?: arrayOfNulls<IntArray>(starts.size).also { windows[m] = it }).let { it[j] ?: IntArray(MAX_PAYLOAD * 8).also { counts -> it[j] = counts } }[bit]++
-                            j--
+                if (!first) {
+                    for (b in 0 until maxOf(length, previousLength[m])) {
+                        val current = if (b < length) frame[b].toInt() and 0xFF else 0
+                        val before = if (b < previousLength[m]) last[b].toInt() and 0xFF else 0
+                        var changed = (current xor before) and 0xFF
+                        while (changed != 0) {
+                            val bit = b * 8 + Integer.numberOfTrailingZeros(changed)
+                            total[m]!![bit]++
+                            var j = w
+                            while (j >= 0 && t <= starts[j] + span) {
+                                (windows[m] ?: arrayOfNulls<IntArray>(starts.size).also { windows[m] = it }).let { it[j] ?: IntArray(MAX_PAYLOAD * 8).also { counts -> it[j] = counts } }[bit]++
+                                j--
+                            }
+                            changed = changed and (changed - 1)
                         }
-                        changed = changed and (changed - 1)
                     }
                 }
+                if (length < previousLength[m]) java.util.Arrays.fill(last, length, previousLength[m], 0)
                 System.arraycopy(frame, 0, last, 0, length)
                 previousLength[m] = length
             }
