@@ -147,6 +147,15 @@ class AutoDecodeTest {
         assertEquals(1, windows[0]!![1]!![0])
     }
 
+    @Test fun variableDlcCountsRemovedAndAddedBytesAsFlips() {
+        val store = FrameStore()
+        store.frame(0, 0, 0x100, byteArrayOf(0, 1, 2, 3, 4, 5, 6, 7), 0, 8)
+        store.frame(1_000, 0, 0x100, byteArrayOf(0), 0, 1)
+        val (total, windows) = store.windowFlips(intArrayOf(0), 20)
+        assertEquals(1, total[0]!![8])
+        assertEquals(1, windows[0]!![0]!![8])
+    }
+
     @Test fun renamedFieldsKeepTheirSignAndValueNames() {
         val signal = Signal("STATE_8", 8, 4, true, true, 1.0, 0.0, "", -1, false).also { it.valueNames = mapOf(15L to "SNA") }
         val renamed = signal.renamed("E1_STATE_8")

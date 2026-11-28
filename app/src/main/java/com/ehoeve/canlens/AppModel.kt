@@ -187,6 +187,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val shift = matched ?: if (Math.abs(store.originMicros - other.originMicros) < DAY_MICROS) 0L else store.originMicros - other.originMicros
         val vehicle = store.messages.any { it.bus == 1 }
         store.merge(other, shift) { when (it) { 0 -> 3; 1 -> if (vehicle) -1 else 1; 128 -> 131; 129 -> 132; else -> it } }
+        if (store.truncated) return "DashKit log partially added: memory limit reached (open fewer comma log segments)"
         return "DashKit log added: chassis as bus 3, " + if (matched != null) "clocks matched on shared frames (%+.3f s)".format(matched / 1e6) else "no shared frames, so its times are as recorded"
     }
 
