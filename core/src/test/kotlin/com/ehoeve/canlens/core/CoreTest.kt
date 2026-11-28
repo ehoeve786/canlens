@@ -970,10 +970,13 @@ class CoreTest {
         val dbc = Dbc.parse(
             "BO_ 280 DI_systemStatus: 3 XXX\n SG_ DI_gear : 21|3@1+ (1,0) [0|0] \"\" XXX\n" +
                 "BO_ 400 GEARBOX: 2 XXX\n SG_ page M : 0|4@1+ (1,0) [0|0] \"\" XXX\n SG_ gearShown m1 : 8|2@1+ (1,0) [0|0] \"\" XXX\n" +
-                "VAL_ 280 DI_gear 1 \"DI_GEAR_P\" 4 \"DI_GEAR_D\" ;\nVAL_ 400 gearShown 0 \"P\" 1 \"D\" ;\n", "g")
+                "BO_ 697 DAS_control: 1 XXX\n SG_ DAS_gearRequest : 0|3@1+ (1,0) [0|0] \"\" XXX\n" +
+                "VAL_ 280 DI_gear 1 \"DI_GEAR_P\" 4 \"DI_GEAR_D\" ;\nVAL_ 400 gearShown 0 \"P\" 1 \"D\" ;\nVAL_ 697 DAS_gearRequest 0 \"IDLE_SNA\" ;\n", "g")
         val decoder: (FrameStore.Message) -> DbcMessage? = { dbc.messages[it.id] }
         val store = FrameStore()
         store.frame(0, 0, 0x118, bytes("000020"), 0, 3)           // P
+        assertEquals(true, TxGuard.inPark(store, decoder))
+        store.frame(500, 0, 0x2B9, bytes("00"), 0, 1)             // DAS_gearRequest IDLE_SNA: a request, not the gear
         assertEquals(true, TxGuard.inPark(store, decoder))
         store.frame(1000, 1, 0x190, bytes("0201"), 0, 2)           // page 2: gearShown isn't on it, so its "D" doesn't count
         assertEquals(true, TxGuard.inPark(store, decoder))
