@@ -267,11 +267,11 @@ class LiveState(
             }
         }
         // only while the stream flows: with no car frames they would only pile up (the comma off the hotspot)
-        if (phoneSensors) sensors = PhoneSensors(context) { id, data ->
+        if (phoneSensors) sensors = PhoneSensors(context) { id, data, wallMicros ->
             synchronized(store) {
                 if (mine == generation && store.wallOffsetMicros != Long.MAX_VALUE && System.nanoTime() - streamNanos < 1_000_000_000L) {
                     recorder?.write(PhoneSensors.PHONE_BUS, id, data, 0, data.size)
-                    pending.addLast(System.currentTimeMillis() * 1000 - store.wallOffsetMicros to (id to data))
+                    pending.addLast(wallMicros - store.wallOffsetMicros to (id to data))
                     if (pending.size > MAX_PENDING) pending.removeFirst()
                 }
             }
