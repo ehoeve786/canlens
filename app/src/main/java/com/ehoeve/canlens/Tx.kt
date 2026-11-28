@@ -78,6 +78,8 @@ class TxState(context: Context, private val store: FrameStore, private val scope
 
     /** What Bluetooth last read of the DashKit's Wi-Fi (on, address), for the live sheet. */
     val bleStatus: DashKitStatus get() = ble.status
+    /** The GATT status of the last write the DashKit refused over Bluetooth, 0 if none. */
+    val bleRefusal: Int get() = ble.lastRefusal
 
     /**
      * Sends the DashKit its Wi-Fi network and switches its Wi-Fi on, or only switches it off ([ssid] null), over
@@ -257,7 +259,8 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
             }
             val status = tx.status
             if (status != null && tick >= 0) {
-                Hint("Sent ${status.sent} · refused ${status.refused} · no safe moment ${status.expired}" + status.buses.withIndex().joinToString("") { (index, health) ->
+                Hint((if (status.armed) "DashKit armed" else "DashKit NOT armed") + (if (tx.bleRefusal != 0) " · a write was refused (${tx.bleRefusal})" else "") +
+                    "\nSent ${status.sent} · refused ${status.refused} · no safe moment ${status.expired}" + status.buses.withIndex().joinToString("") { (index, health) ->
                     if (health == null) "\nBus $index: no report yet" else "\nBus $index errors: transmit ${health.transmitErrors}, receive ${health.receiveErrors}" + if (health.inTrouble) " · IN TROUBLE" else ""
                 })
             }
