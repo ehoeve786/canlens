@@ -252,19 +252,20 @@ class SignalState(
         buildString {
             append("CANLens decode report: ${store.frameCount} frames, ${store.messages.size} messages, %.0f s.\n".format((store.lastTime - store.firstTime) / FrameStore.TICKS_PER_SECOND))
             append("bus id signal bits: values seen (min..max, distinct, changes) | what Decode found\n")
-            for (s in autoResults) {
-                val signal = s.signal
-                // a paged field is measured on its own page's frames: with the selector the DBC or Decode has for the message
-                val selector = dbc.decoder(s.message.bus, s.message.id)?.multiplexor ?: autoResults.firstOrNull { it.message === s.message && it.signal.isMultiplexor }?.signal
-                val series = store.series(s.message, DbcMessage(s.message.id, "", s.message.data.size, listOfNotNull(selector, signal)), signal)
-                val stats = Analysis.stats(series, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY)
-                val distinct = (0 until series.size).mapTo(HashSet()) { series.values[it] }.size
-                append("${s.message.bus} %X ${signal.name} ${signal.start}+${signal.size}".format(s.message.id))
-                if (signal.muxValue >= 0) append(" (page ${signal.muxValue})")
-                if (stats != null) append(": %s..%s, %d values, %d changes".format(stats[0], stats[1], distinct, stats[3].toInt()))
-                append(" | ${s.evidence}\n")
-            }
+            for (s in autoResults) append("${s.message.bus} %X ".format(s.message.id)).append(fieldLine(s.message, s.signal)).append(" | ${s.evidence}\n")
         }
+    }
+
+    /** [signal] of [message] and how its values behaved over the whole log: "name start+size: min..max, n values, n changes". Off the main thread. */
+    fun fieldLine(message: FrameStore.Message, signal: Signal): String = buildString {
+        // a paged field is measured on its own page's frames: with the selector the DBC or Decode has for the message
+        val selector = dbc.decoder(message.bus, message.id)?.multiplexor ?: autoResults.firstOrNull { it.message === message && it.signal.isMultiplexor }?.signal
+        val series = store.series(message, DbcMessage(message.id, "", message.data.size, listOfNotNull(selector, signal)), signal)
+        val stats = Analysis.stats(series, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY)
+        val distinct = (0 until series.size).mapTo(HashSet()) { series.values[it] }.size
+        append("${signal.name} ${signal.start}+${signal.size}")
+        if (signal.muxValue >= 0) append(" (page ${signal.muxValue})")
+        if (stats != null) append(": %s..%s, %d values, %d changes".format(stats[0], stats[1], distinct, stats[3].toInt()))
     }
 
     /**
