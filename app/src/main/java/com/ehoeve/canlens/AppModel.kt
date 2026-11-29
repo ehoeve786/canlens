@@ -19,6 +19,7 @@ import com.ehoeve.canlens.core.Analysis
 import org.json.JSONObject
 import com.ehoeve.canlens.core.BitSummary
 import com.ehoeve.canlens.core.Export
+import com.ehoeve.canlens.core.Fill
 import com.ehoeve.canlens.core.Filter
 import com.ehoeve.canlens.core.FrameSink
 import com.ehoeve.canlens.core.FrameStore
@@ -414,11 +415,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         fillStatus = "Asking Claude…"
         viewModelScope.launch {
             fillStatus = runCatching {
-                val (report, flips) = withContext(Dispatchers.Default) { fillReport(message) }
+                val report = withContext(Dispatchers.Default) { fillReport(message) }
                 val answers = withContext(Dispatchers.IO) { Claude.ask(key, report, Claude.FILL) }
                 // other data was opened meanwhile: the answer is about frames that are gone
                 if (store.messages.getOrNull(message.index) !== message) return@runCatching ""
-                val fits = fits(message, answers, flips)
+                val fits = withContext(Dispatchers.Default) { fits(message, answers) }
                 claudeFits = claudeFits.filter { it.message !== message } + fits
                 if (fits.isEmpty()) "Claude could tell no field" else "Claude proposes ${fits.size} fields: check them on a plot, tick the ones to add"
             }.getOrElse { "Claude: ${it.message ?: it.javaClass.simpleName}" }
@@ -434,27 +435,31 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * What Claude is told about [message] (its DBC fields, each uncovered bit's flips and share of 1s, Decode's fields for it,
-     * named signals elsewhere that change when those bits do, the markers with its payload then), and each bit's flips.
+     * named signals elsewhere that change when those bits do, the markers with its payload then).
      */
-    private fun fillReport(message: FrameStore.Message): Pair<String, IntArray> {
+    private fun fillReport(message: FrameStore.Message): String {
         val decoder = dbc.decoder(message.bus, message.id)
         val known = decoder?.signals.orEmpty()
         val p = store.payloads(message)
         val length = p.length
         val bits = length * 8
-        val covered = BooleanArray(bits).also { c -> for (s in known) for (b in s.bits) if (b < bits) c[b] = true }
+        // a paged field's bits are free on the other pages; flips are counted between frames of one page
+        val covered = BooleanArray(bits).also { c -> for (s in known) if (s.muxValue < 0) for (b in s.bits) if (b < bits) c[b] = true }
+        val mux = decoder?.multiplexor?.takeIf { it.fits(length) }
+        val lastOfPage = HashMap<Long, Int>()
         val flips = IntArray(bits)
         val ones = IntArray(bits)
         // when the uncovered bits changed, a window apart at least: what other signals are checked against
         val moments = ArrayList<Int>()
         for (k in 0 until p.size) {
+            val before = if (mux == null) k - 1 else lastOfPage.put(mux.raw(p.data, k * length), k) ?: -1
             var moved = false
             for (byte in 0 until length) {
                 val v = p.data[k * length + byte].toInt() and 0xFF
                 var set = v
                 while (set != 0) { ones[byte * 8 + Integer.numberOfTrailingZeros(set)]++; set = set and (set - 1) }
-                if (k == 0) continue
-                var changed = v xor (p.data[(k - 1) * length + byte].toInt() and 0xFF)
+                if (before < 0) continue
+                var changed = v xor (p.data[before * length + byte].toInt() and 0xFF)
                 while (changed != 0) {
                     val bit = byte * 8 + Integer.numberOfTrailingZeros(changed)
                     flips[bit]++
@@ -484,9 +489,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             append("Car: Tesla Model Y. Message: bus ${message.bus} 0x${hexId(message.id)} ${decoder?.name.orEmpty()}, $length bytes, ${p.size} frames, ")
             append("%.1f Hz, %.0f s of log.\n".format(message.rate, seconds(store.lastTime - store.firstTime)))
             append("Its DBC fields (name start+size: values over the log | layout):\n")
-            for (s in known) append("  ").append(signals.fieldLine(message, s)).append(" | ${if (s.littleEndian) "little" else "big"}-endian${if (s.signed) ", signed" else ""}, factor ${s.factor}, offset ${s.offset}\n")
+            for (s in known) append("  ").append(signals.fieldLine(message, s)).append(" | ${if (s.littleEndian) "little" else "big"}-endian${if (s.signed) ", signed" else ""}${if (s.isMultiplexor) ", multiplexor" else ""}, factor ${s.factor}, offset ${s.offset}\n")
             if (known.isEmpty()) append("  none\n")
-            append("Bits no DBC field covers (bit: flips over the log, share of frames it is 1):\n")
+            append("Bits no unpaged DBC field covers (bit: flips over the log${if (mux != null) ", within each page" else ""}, share of frames it is 1):\n")
             for (bit in 0 until bits) if (!covered[bit]) append("  $bit: ${flips[bit]} flips, ${if (p.size == 0) 0 else ones[bit] * 100L / p.size}%\n")
             append("The heuristic decoder's fields for it (name start+size: values over the log | evidence):\n")
             val decoded = signals.autoResults.filter { it.message === message }
@@ -504,31 +509,33 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 append(if (k < 0) "no frame yet" else (0 until length).joinToString("") { "%02X".format(p.data[k * length + it]) }).append('\n')
             }
         }
-        return report to flips
+        return report
     }
 
-    /** Claude's [answers] as suggestions for [message]: inside the payload, clear of the DBC's fields and of each other, valid DBC names. */
-    private fun fits(message: FrameStore.Message, answers: List<JSONObject>, flips: IntArray): List<Suggestion> {
+    /**
+     * Claude's [answers] as suggestions for [message]: inside the payload (either byte order), clear of the DBC's fields and of
+     * each other on every page they share, unique DBC names; low confidence where they rest on few frames or flips.
+     */
+    private fun fits(message: FrameStore.Message, answers: List<JSONObject>): List<Suggestion> {
         val decoder = dbc.decoder(message.bus, message.id)
-        val taken = decoder?.signals.orEmpty().flatMapTo(HashSet()) { it.bits.toList() }
-        val names = decoder?.signals.orEmpty().mapTo(HashSet()) { it.name }
+        val placed = decoder?.signals.orEmpty().toMutableList()
+        val names = placed.mapTo(HashSet()) { it.name }
+        val p = store.payloads(message)
         return answers.mapNotNull { o ->
-            val start = o.optInt("start", -1)
-            val size = o.optInt("size", 0)
             val words = o.optString("name")
-            if (start !in flips.indices || size !in 1..minOf(64, flips.size - start) || words == "unclear" || !Regex("[A-Za-z0-9]").containsMatchIn(words)) return@mapNotNull null
+            if (words == "unclear" || !Regex("[A-Za-z0-9]").containsMatchIn(words)) return@mapNotNull null
+            val start = o.optInt("start", -1)
             val factor = o.optDouble("factor", 1.0).takeIf { it.isFinite() && it != 0.0 } ?: 1.0
             val offset = o.optDouble("offset", 0.0).takeIf { it.isFinite() } ?: 0.0
-            val name = signals.dbcName(message, words).let { if (it in names) it + start else it }
-            val signal = Signal(name, start, size, true, o.optBoolean("signed"), factor, offset, "", -1, false)
-            if (name in names || signal.bits.any { it in taken }) return@mapNotNull null
+            val name = Fill.unique(signals.dbcName(message, words), start, names) ?: return@mapNotNull null
+            // a page given for a message without a multiplexor, or out of its range, fails Fill.fits
+            val signal = Signal(name, start, o.optInt("size", 0), !o.optBoolean("big_endian"), o.optBoolean("signed"), factor, offset, "", o.optInt("mux", -1), false)
+            if (!Fill.fits(signal, p.length, placed)) return@mapNotNull null
             names += name
-            signal.bits.forEach { taken += it }
-            // a quote or line break would end the DBC's VAL_ line
-            signal.valueNames = o.optJSONObject("values")?.let { v -> v.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to v.optString(k).replace(Regex("[\"\\p{Cntrl}]"), "").trim().take(40) } }.filter { it.second.isNotEmpty() }.toMap() }.orEmpty()
-            val few = message.count < FILL_FEW_FRAMES || signal.bits.sumOf { flips[it] } < FILL_FEW_FLIPS
-            val confidence = o.optDouble("confidence", 0.5).let { if (it.isFinite()) it.coerceIn(0.0, 1.0) else 0.5 }.let { if (few) minOf(it, FILL_LOW) else it }
-            Suggestion(message, signal, o.optString("reason").take(200) + if (few) " Rests on few frames." else "", confidence, decoder?.name)
+            placed += signal
+            signal.valueNames = o.optJSONObject("values")?.let { v -> v.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to Fill.label(v.optString(k)) } }.filter { it.second.isNotEmpty() }.toMap() }.orEmpty()
+            val few = Fill.few(p, signal, decoder?.multiplexor)
+            Suggestion(message, signal, o.optString("reason").take(200) + if (few) " Rests on few frames." else "", Fill.confidence(o.optDouble("confidence", 0.5), few), decoder?.name)
         }
     }
 
@@ -736,10 +743,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private const val FILL_MOMENTS = 200
         private const val FILL_TOGETHER = 12
         private const val FILL_MARKERS = 30
-        /** A fit with fewer frames of its message, or fewer flips of its bits, is low confidence: at most [FILL_LOW]. */
-        private const val FILL_FEW_FRAMES = 50
-        private const val FILL_FEW_FLIPS = 6
-        private const val FILL_LOW = 0.3
         /** Named signals an event's plot adds next to its fields. */
         private const val EVENT_NAMED = 12
         private const val DAY_MICROS = 86_400_000_000L

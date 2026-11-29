@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ehoeve.canlens.core.Analysis
 import com.ehoeve.canlens.core.BitSummary
+import com.ehoeve.canlens.core.Fill
 import com.ehoeve.canlens.core.FrameStore
 import com.ehoeve.canlens.core.Signal
 import kotlinx.coroutines.Dispatchers
@@ -127,7 +128,7 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
         found
     }
     // Claude's fields for this message, while they stay clear of the DBC's; ticked ones are added only by Add
-    val fits = model.claudeFits.filter { fit -> fit.message === message && signals.none { known -> known.bits.any { it in fit.signal.bits } } }
+    val fits = model.claudeFits.filter { fit -> fit.message === message && signals.none { Fill.clash(it, fit.signal) } }
     val fitsTicked = remember(model.claudeFits) { mutableStateListOf<Suggestion>() }
     var keying by remember { mutableStateOf(false) }
     if (keying) ClaudeKeyDialog(model, "Fill in the bits with Claude", "Claude is sent what this message's bits did (flips, Decode's fields, signals that move with them, your markers), not the log.",
@@ -319,7 +320,7 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
                 }
                 Hint("Nothing is added until you tick it and tap Add. Tap one to check it in the editor.", Modifier.padding(horizontal = 4.dp))
             }
-            items(fits.size, key = { "fit:${fits[it].signal.start}" }) { index ->
+            items(fits.size, key = { "fit:${fits[it].signal.start}:${fits[it].signal.muxValue}" }) { index ->
                 val fit = fits[index]
                 val signal = fit.signal
                 Surface(onClick = { drafts[draftKey] = SignalDraft(null, signal) }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -327,10 +328,10 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
                         Checkbox(fit in fitsTicked, onCheckedChange = { if (it) fitsTicked += fit else fitsTicked -= fit })
                         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                             Text(signal.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                            Hint(bitsLabel(signal) + (if (signal.signed) " · signed" else "") + " · ×${"%.4g".format(signal.factor)}" + (if (signal.offset != 0.0) " ${"%+.4g".format(signal.offset)}" else "") +
+                            Hint(bitsLabel(signal) + (if (signal.muxValue >= 0) " · page ${signal.muxValue}" else "") + (if (signal.signed) " · signed" else "") + " · ×${"%.4g".format(signal.factor)}" + (if (signal.offset != 0.0) " ${"%+.4g".format(signal.offset)}" else "") +
                                 (if (signal.valueNames.isEmpty()) "" else " · " + signal.valueNames.entries.joinToString { "${it.key} ${it.value}" }) + " · " + fit.evidence)
                         }
-                        Pill(if (fit.confidence <= LOW_FIT) "low" else "${(fit.confidence * 100).toInt()}%")
+                        Pill(if (fit.confidence <= Fill.LOW) "low" else "${(fit.confidence * 100).toInt()}%")
                     }
                 }
             }
@@ -395,9 +396,6 @@ private fun BitGrid(frame: ByteArray?, activity: FrameStore.BitActivity?, window
 }
 
 /** How a signal's status shows after its name. */
-/** Claude's fits at or below this confidence show as low (few frames behind them). */
-private const val LOW_FIT = 0.3
-
 val STATUS_MARKS = mapOf("guess" to "  ?", "plotted" to "  ~", "confirmed" to "  ✓")
 
 /** A signal's place in the bit grid, by its bit number (what the editor's start bit is) and by byte and bit within it. */
