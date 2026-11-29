@@ -215,8 +215,11 @@ class TxState(context: Context, private val store: FrameStore, private val scope
     fun kitBus(message: FrameStore.Message): Int? = TxGuard.kitBus(message.bus, dbc.dashKitLayout)
 
     /** Why [message]'s frames can't be walked, repeated or replayed on [bus] right now; null when they can ([TxGuard.refusal]). */
+    /** A live stream is open and frames come in. */
+    val streaming: Boolean get() = live.source != LiveSource.NONE && live.flowing
+
     fun refusal(message: FrameStore.Message, bus: Int): String? = TxGuard.refusal(
-        kitBus(message), bus, dbc.decoder(message.bus, message.id)?.name, live.source != LiveSource.NONE && live.flowing,
+        kitBus(message), bus, dbc.decoder(message.bus, message.id)?.name, streaming,
         TxGuard.inPark(store) { dbc.decoder(it.bus, it.id) },
     )
 
@@ -240,12 +243,18 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
     val tx = model.tx
     var bus by remember { mutableIntStateOf(tx.kitBus(message) ?: 1) }
     var hex by remember { mutableStateOf(hexBytes(frame ?: message.data)) }
+    var edited by remember { mutableStateOf(false) }
     var period by remember { mutableStateOf("100") }
     var confirming by remember { mutableStateOf<String?>(null) }
-    val data = remember(hex) { hex.filterNot { it.isWhitespace() }.takeIf { HEX_BYTES.matches(it) }?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray() }
     // the DashKit reports once a second: look again as often
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) tx.connectBle() }
     val tick by produceState(0) { while (true) { delay(500); value++ } }
+    // live and not typed in: the car's latest frame, so what is sent doesn't undo what changed since the sheet opened
+    val following = !edited && tx.streaming
+    val shown = if (following && tick >= 0) hexBytes(message.data) else hex
+    val data = remember(shown) { shown.filterNot { it.isWhitespace() }.takeIf { HEX_BYTES.matches(it) }?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray() }
+    /** The frame to send now: the car's latest one, read at the tap, while [following]. */
+    fun current() = if (following) message.data else data!!
     val a = model.trace.markA
     val b = model.trace.markB
     val refusal = remember(tick, message, bus) { tx.refusal(message, bus) }
@@ -272,12 +281,12 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
                 Hint("DashKit bus")
                 for (choice in 0..1) FilterChip(selected = bus == choice, onClick = { bus = choice }, label = { Text(if (choice == 0) "0 chassis" else "1 vehicle") })
             }
-            OutlinedTextField(hex, { hex = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Data, hex") }, isError = data == null, textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = MONO))
+            OutlinedTextField(shown, { hex = it; edited = true }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (following) "Data, hex: the car's latest, until you edit it" else "Data, hex") }, isError = data == null, textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = MONO))
             Hint("Sent as written: a counter or checksum in it is not updated, so a module that checks them ignores the frame. The DashKit sends an id the car also sends only right after the car's own frame, and gives up if no such moment comes.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(enabled = tx.armed && data != null, onClick = { tx.send(bus, message.id, data!!) }) { Text("Send once") }
+                Button(enabled = tx.armed && data != null, onClick = { tx.send(bus, message.id, current()) }) { Text("Send once") }
                 OutlinedTextField(period, { period = it }, Modifier.width(96.dp), singleLine = true, label = { Text("ms") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                OutlinedButton(enabled = tx.armed && data != null && period.toLongOrNull() != null && refusal == null, onClick = { tx.repeatFrame(bus, message, data!!, period.toLong()) }) { Text("Repeat") }
+                OutlinedButton(enabled = tx.armed && data != null && period.toLongOrNull() != null && refusal == null, onClick = { tx.repeatFrame(bus, message, current(), period.toLong()) }) { Text("Repeat") }
             }
             if (a != null && b != null) OutlinedButton(enabled = tx.armed && refusal == null, onClick = { tx.replay(bus, message, minOf(a, b), maxOf(a, b)) }, modifier = Modifier.fillMaxWidth()) { Text("Replay its frames between A and B") }
             OutlinedButton(enabled = tx.armed && data != null && refusal == null, onClick = { confirming = "walk" }, modifier = Modifier.fillMaxWidth()) { Text("Flip each bit in turn") }
@@ -293,7 +302,7 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
                 Text(if (what == "arm") "Frames you send reach the car's modules and can make it do things, or raise faults that stay until it sleeps. Send only what you understand, with the car parked."
                 else "Each bit is flipped for half a second, on the car, in Park. A module that acts on this message will act on the changed values. It stops when the car leaves Park or the DashKit reports bus errors.")
             },
-            confirmButton = { TextButton(onClick = { if (what == "arm") tx.arm(true) else data?.let { tx.walkBits(bus, message, it) }; confirming = null }) { Text(if (what == "arm") "Arm" else "Start") } },
+            confirmButton = { TextButton(onClick = { if (what == "arm") tx.arm(true) else if (data != null) tx.walkBits(bus, message, current()); confirming = null }) { Text(if (what == "arm") "Arm" else "Start") } },
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },
         )
     }
