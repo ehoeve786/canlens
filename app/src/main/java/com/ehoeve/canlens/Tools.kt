@@ -211,6 +211,26 @@ fun MarkerSheet(model: AppModel, onClose: () -> Unit) {
 
 private val EVENT = Regex("^E(\\d+)_")
 
+/** Asks for (or changes) the Anthropic API key, then [onAsk]; [sent] says what Claude is sent. */
+@Composable
+fun ClaudeKeyDialog(model: AppModel, title: String, sent: String, onClose: () -> Unit, onAsk: () -> Unit) {
+    var key by remember { mutableStateOf(model.claudeKey) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Hint("$sent It needs an Anthropic API key " +
+                    "(console.anthropic.com, API keys): a Max or Ultra plan's monthly API credits cover it once its Console organization is linked to the plan. " +
+                    "The key stays on this phone and goes only to Anthropic.")
+                OutlinedTextField(key, { key = it }, singleLine = true, label = { Text("API key") }, visualTransformation = PasswordVisualTransformation())
+            }
+        },
+        confirmButton = { TextButton(enabled = key.isNotBlank(), onClick = { model.claudeKey = key; onClose(); onAsk() }) { Text("Ask Claude") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
+}
+
 /** Runs the automatic decoder and lists what it proposes, to be reviewed and added to the DBC. */
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -235,23 +255,8 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
     }
     var naming by remember { mutableStateOf<Int?>(null) }
     var keying by remember { mutableStateOf(false) }
-    if (keying) {
-        var key by remember { mutableStateOf(model.claudeKey) }
-        AlertDialog(
-            onDismissRequest = { keying = false },
-            title = { Text("Name the events with Claude") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Hint("Claude is sent what changed at each event (its fields and the named signals around it), not the log. It needs an Anthropic API key " +
-                        "(console.anthropic.com, API keys): a Max or Ultra plan's monthly API credits cover it once its Console organization is linked to the plan. " +
-                        "The key stays on this phone and goes only to Anthropic.")
-                    OutlinedTextField(key, { key = it }, singleLine = true, label = { Text("API key") }, visualTransformation = PasswordVisualTransformation())
-                }
-            },
-            confirmButton = { TextButton(enabled = key.isNotBlank(), onClick = { model.claudeKey = key; keying = false; model.askClaude(events) }) { Text("Ask Claude") } },
-            dismissButton = { TextButton(onClick = { keying = false }) { Text("Cancel") } },
-        )
-    }
+    if (keying) ClaudeKeyDialog(model, "Name the events with Claude", "Claude is sent what changed at each event (its fields and the named signals around it), not the log.",
+        onClose = { keying = false }) { model.askClaude(events) }
     naming?.let { number ->
         val at = events[number]?.first()?.at
         val claude = model.claudeNames[number]

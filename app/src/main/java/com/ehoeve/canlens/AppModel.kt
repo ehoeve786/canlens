@@ -15,6 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ehoeve.canlens.core.Align
+import com.ehoeve.canlens.core.Analysis
+import org.json.JSONObject
 import com.ehoeve.canlens.core.BitSummary
 import com.ehoeve.canlens.core.Export
 import com.ehoeve.canlens.core.Filter
@@ -83,6 +85,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         trace.reset(cursor, follow)
         plot.view = view
         signals.reset()
+        claudeFits = emptyList()
         clearCompare()
     }
 
@@ -398,6 +401,137 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Claude's fields for bits of a message no DBC field covers, from [fillBits]: listed to tick, in a DBC only by [addFits]. */
+    var claudeFits by mutableStateOf<List<Suggestion>>(emptyList()); private set
+    var fillStatus by mutableStateOf(""); private set
+    var filling by mutableStateOf(false); private set
+
+    /** Asks Claude how [message]'s uncovered bits fill in. It is sent what [fillReport] sums up of this message, never the log. */
+    fun fillBits(message: FrameStore.Message) {
+        val key = claudeKey
+        if (key.isEmpty() || filling) return
+        filling = true
+        fillStatus = "Asking Claude…"
+        viewModelScope.launch {
+            fillStatus = runCatching {
+                val (report, flips) = withContext(Dispatchers.Default) { fillReport(message) }
+                val answers = withContext(Dispatchers.IO) { Claude.ask(key, report, Claude.FILL) }
+                // other data was opened meanwhile: the answer is about frames that are gone
+                if (store.messages.getOrNull(message.index) !== message) return@runCatching ""
+                val fits = fits(message, answers, flips)
+                claudeFits = claudeFits.filter { it.message !== message } + fits
+                if (fits.isEmpty()) "Claude could tell no field" else "Claude proposes ${fits.size} fields: check them on a plot, tick the ones to add"
+            }.getOrElse { "Claude: ${it.message ?: it.javaClass.simpleName}" }
+            filling = false
+        }
+    }
+
+    /** Adds the ticked [fits] to the DBCs (one Undo) and takes them off the list. */
+    fun addFits(fits: List<Suggestion>) {
+        signals.accept(fits)
+        claudeFits = claudeFits - fits.toSet()
+    }
+
+    /**
+     * What Claude is told about [message] (its DBC fields, each uncovered bit's flips and share of 1s, Decode's fields for it,
+     * named signals elsewhere that change when those bits do, the markers with its payload then), and each bit's flips.
+     */
+    private fun fillReport(message: FrameStore.Message): Pair<String, IntArray> {
+        val decoder = dbc.decoder(message.bus, message.id)
+        val known = decoder?.signals.orEmpty()
+        val p = store.payloads(message)
+        val length = p.length
+        val bits = length * 8
+        val covered = BooleanArray(bits).also { c -> for (s in known) for (b in s.bits) if (b < bits) c[b] = true }
+        val flips = IntArray(bits)
+        val ones = IntArray(bits)
+        // when the uncovered bits changed, a window apart at least: what other signals are checked against
+        val moments = ArrayList<Int>()
+        for (k in 0 until p.size) {
+            var moved = false
+            for (byte in 0 until length) {
+                val v = p.data[k * length + byte].toInt() and 0xFF
+                var set = v
+                while (set != 0) { ones[byte * 8 + Integer.numberOfTrailingZeros(set)]++; set = set and (set - 1) }
+                if (k == 0) continue
+                var changed = v xor (p.data[(k - 1) * length + byte].toInt() and 0xFF)
+                while (changed != 0) {
+                    val bit = byte * 8 + Integer.numberOfTrailingZeros(changed)
+                    flips[bit]++
+                    if (!covered[bit]) moved = true
+                    changed = changed and (changed - 1)
+                }
+            }
+            if (moved && (moments.isEmpty() || p.times[k] - moments.last() > FILL_SPAN)) moments += p.times[k]
+        }
+        val starts = IntArray(minOf(moments.size, FILL_MOMENTS)) { moments[(it.toLong() * moments.size / minOf(moments.size, FILL_MOMENTS)).toInt()] - FILL_SPAN / 2 }
+        // named signals of other messages that changed in those windows and rarely otherwise: one pass over the log
+        val together = if (starts.size < 2) emptyList() else {
+            val (total, windows) = store.windowFlips(starts, FILL_SPAN)
+            store.messages.flatMap { m ->
+                val inWindows = windows.getOrNull(m.index)
+                val all = total.getOrNull(m.index)
+                if (m === message || m.bus >= 128 || inWindows == null || all == null) return@flatMap emptyList()
+                dbc.decoder(m.bus, m.id)?.signals.orEmpty().mapNotNull { s ->
+                    val hits = inWindows.count { w -> w != null && s.bits.any { it < w.size && w[it] > 0 } }
+                    val changes = s.bits.maxOf { if (it < all.size) all[it] else 0 }
+                    val score = hits.toDouble() / (starts.size + changes - hits).coerceAtLeast(1)
+                    if (hits >= 2 && score >= 0.2) Triple("bus ${m.bus} 0x${hexId(m.id)} ${s.name}", hits, changes) to score else null
+                }
+            }.sortedByDescending { it.second }.take(FILL_TOGETHER).map { it.first }
+        }
+        val report = buildString {
+            append("Car: Tesla Model Y. Message: bus ${message.bus} 0x${hexId(message.id)} ${decoder?.name.orEmpty()}, $length bytes, ${p.size} frames, ")
+            append("%.1f Hz, %.0f s of log.\n".format(message.rate, seconds(store.lastTime - store.firstTime)))
+            append("Its DBC fields (name start+size: values over the log | layout):\n")
+            for (s in known) append("  ").append(signals.fieldLine(message, s)).append(" | ${if (s.littleEndian) "little" else "big"}-endian${if (s.signed) ", signed" else ""}, factor ${s.factor}, offset ${s.offset}\n")
+            if (known.isEmpty()) append("  none\n")
+            append("Bits no DBC field covers (bit: flips over the log, share of frames it is 1):\n")
+            for (bit in 0 until bits) if (!covered[bit]) append("  $bit: ${flips[bit]} flips, ${if (p.size == 0) 0 else ones[bit] * 100L / p.size}%\n")
+            append("The heuristic decoder's fields for it (name start+size: values over the log | evidence):\n")
+            val decoded = signals.autoResults.filter { it.message === message }
+            for (s in decoded) append("  ").append(signals.fieldLine(message, s.signal)).append(" | ${s.evidence}\n")
+            for (g in Analysis.guessFields(store, message)) if (g.bits.none { it < bits && covered[it] }) append("  field").append(signals.fieldLine(message, g)).append(" | grouped by how its bits flip\n")
+            append("Documented signals elsewhere that change at the same moments as the uncovered bits (${starts.size} moments; in how many, changes over the log):\n")
+            for ((name, hits, changes) in together) append("  $name: $hits, $changes\n")
+            if (together.isEmpty()) append("  none\n")
+            val marks = trace.markers.toList().take(FILL_MARKERS)
+            if (marks.isNotEmpty()) append("Markers (seconds: note: this message's payload then, hex):\n")
+            for (m in marks) {
+                var k = java.util.Arrays.binarySearch(p.times, 0, p.size, m.time)
+                if (k < 0) k = -k - 2
+                append("  %.2f: ".format(seconds(m.time))).append(m.note).append(": ")
+                append(if (k < 0) "no frame yet" else (0 until length).joinToString("") { "%02X".format(p.data[k * length + it]) }).append('\n')
+            }
+        }
+        return report to flips
+    }
+
+    /** Claude's [answers] as suggestions for [message]: inside the payload, clear of the DBC's fields and of each other, valid DBC names. */
+    private fun fits(message: FrameStore.Message, answers: List<JSONObject>, flips: IntArray): List<Suggestion> {
+        val decoder = dbc.decoder(message.bus, message.id)
+        val taken = decoder?.signals.orEmpty().flatMapTo(HashSet()) { it.bits.toList() }
+        val names = decoder?.signals.orEmpty().mapTo(HashSet()) { it.name }
+        return answers.mapNotNull { o ->
+            val start = o.optInt("start", -1)
+            val size = o.optInt("size", 0)
+            val words = o.optString("name")
+            if (start !in flips.indices || size !in 1..minOf(64, flips.size - start) || words == "unclear" || !Regex("[A-Za-z0-9]").containsMatchIn(words)) return@mapNotNull null
+            val factor = o.optDouble("factor", 1.0).takeIf { it.isFinite() && it != 0.0 } ?: 1.0
+            val offset = o.optDouble("offset", 0.0).takeIf { it.isFinite() } ?: 0.0
+            val name = signals.dbcName(message, words).let { if (it in names) it + start else it }
+            val signal = Signal(name, start, size, true, o.optBoolean("signed"), factor, offset, "", -1, false)
+            if (name in names || signal.bits.any { it in taken }) return@mapNotNull null
+            names += name
+            signal.bits.forEach { taken += it }
+            // a quote or line break would end the DBC's VAL_ line
+            signal.valueNames = o.optJSONObject("values")?.let { v -> v.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to v.optString(k).replace(Regex("[\"\\p{Cntrl}]"), "").trim().take(40) } }.filter { it.second.isNotEmpty() }.toMap() }.orEmpty()
+            val few = message.count < FILL_FEW_FRAMES || signal.bits.sumOf { flips[it] } < FILL_FEW_FLIPS
+            val confidence = o.optDouble("confidence", 0.5).let { if (it.isFinite()) it.coerceIn(0.0, 1.0) else 0.5 }.let { if (few) minOf(it, FILL_LOW) else it }
+            Suggestion(message, signal, o.optString("reason").take(200) + if (few) " Rests on few frames." else "", confidence, decoder?.name)
+        }
+    }
+
     /** Events already sent to Claude, by their fields' bits: a stream's next decode doesn't ask about them again. */
     private val asked = HashSet<String>()
 
@@ -597,6 +731,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         /** Events asked about in one request, and fields shown of each: Claude's answer has to fit. */
         private const val CLAUDE_BATCH = 8
         private const val CLAUDE_FIELDS = 20
+        /** Filling in a message's bits: the window around a change, how many changes are checked, signals and markers listed. */
+        private val FILL_SPAN = (FrameStore.TICKS_PER_SECOND / 4).toInt()
+        private const val FILL_MOMENTS = 200
+        private const val FILL_TOGETHER = 12
+        private const val FILL_MARKERS = 30
+        /** A fit with fewer frames of its message, or fewer flips of its bits, is low confidence: at most [FILL_LOW]. */
+        private const val FILL_FEW_FRAMES = 50
+        private const val FILL_FEW_FLIPS = 6
+        private const val FILL_LOW = 0.3
         /** Named signals an event's plot adds next to its fields. */
         private const val EVENT_NAMED = 12
         private const val DAY_MICROS = 86_400_000_000L

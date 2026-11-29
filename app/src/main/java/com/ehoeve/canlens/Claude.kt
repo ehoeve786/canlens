@@ -6,7 +6,7 @@ import java.io.IOException
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-/** Asks Claude (the Anthropic API, with the user's own key) what Decode's events were and what their fields mean. */
+/** Asks Claude (the Anthropic API, with the user's own key) what Decode's events were and what their fields mean, or how one message's bits fill in. */
 object Claude {
     private const val MODEL = "claude-opus-5-5"
     private const val SYSTEM = "You help reverse-engineer the CAN messages of the user's car. Each event is a moment when some " +
@@ -21,9 +21,21 @@ object Claude {
         "never a placeholder (no letters or numbers to tell fields apart, no \"status flag A\"), and no words like flag or state that " +
         "only repeat what kind of field it is."
 
-    /** Claude's answer for the events in [report], one object per event. Blocking: call it off the main thread. */
-    fun ask(key: String, report: String): List<JSONObject> {
-        val body = JSONObject().put("model", MODEL).put("max_tokens", 16000).put("system", SYSTEM)
+    /** For [AppModel.fillBits]: the layout and meaning of one message's bits that no DBC field covers. */
+    const val FILL = "You help reverse-engineer one CAN message of the user's car. You get the fields its DBC already has, how each " +
+        "bit no field covers behaved over the whole log, the fields a heuristic decoder proposes, documented signals elsewhere that " +
+        "change at the same moments as those bits, and the user's markers (notes on moments, with this message's payload then). " +
+        "Bit n is bit n % 8 of byte n / 8 (bit 0 the least significant); fields are little-endian: start is the lowest bit. Propose " +
+        "fields for the uncovered bits only, none overlapping a DBC field or each other. Answer with only a JSON array, one object per " +
+        "field: {\"start\": its start bit, \"size\": bits, \"signed\": true or false, \"factor\": number, \"offset\": number, \"name\": two " +
+        "to four plain words for what it means (counter, checksum included), \"values\": {\"0\": \"OFF\", \"1\": \"ON\"} (a short upper-case " +
+        "name for each state; {} for a measured value), \"reason\": one short sentence naming the evidence, \"confidence\": 0 to 1}. A fit " +
+        "that rests on few frames or few flips gets a low confidence. Use \"unclear\" as the name of a field you can tell nothing " +
+        "about (it is left out), never a placeholder; [] when nothing can be told."
+
+    /** Claude's answer to [report], the objects of the JSON array it answers with. Blocking: call it off the main thread. */
+    fun ask(key: String, report: String, system: String = SYSTEM): List<JSONObject> {
+        val body = JSONObject().put("model", MODEL).put("max_tokens", 16000).put("system", system)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", report)))
         val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpsURLConnection
         c.requestMethod = "POST"

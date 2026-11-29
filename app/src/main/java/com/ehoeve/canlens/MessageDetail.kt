@@ -49,6 +49,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateListOf
+import com.ehoeve.canlens.core.Suggestion
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +68,7 @@ import kotlinx.coroutines.withContext
 
 // ---- one message: bits, signals, plots
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameStore.Message) -> Unit, onPlots: () -> Unit) {
     var transmitting by remember { mutableStateOf(false) }
@@ -123,6 +126,12 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
         }
         found
     }
+    // Claude's fields for this message, while they stay clear of the DBC's; ticked ones are added only by Add
+    val fits = model.claudeFits.filter { fit -> fit.message === message && signals.none { known -> known.bits.any { it in fit.signal.bits } } }
+    val fitsTicked = remember(model.claudeFits) { mutableStateListOf<Suggestion>() }
+    var keying by remember { mutableStateOf(false) }
+    if (keying) ClaudeKeyDialog(model, "Fill in the bits with Claude", "Claude is sent what this message's bits did (flips, Decode's fields, signals that move with them, your markers), not the log.",
+        onClose = { keying = false }) { model.fillBits(message) }
     // while a stream runs, guessing waits until asked for
     var guessWanted by remember(message) { mutableStateOf(false) }
     val guessing = !live || guessWanted
@@ -292,8 +301,38 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
                     }
                 }
             }
-            if (!guessing) item {
-                TextButton(onClick = { guessWanted = true }, Modifier.padding(top = 6.dp)) { Text("Suggest fields from how the bits flip") }
+            item {
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!guessing) TextButton(onClick = { guessWanted = true }) { Text("Suggest fields from how the bits flip") }
+                    // the key is asked for the first time, and can be changed with a long press
+                    Text("Fill in the bits with Claude", Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        .combinedClickable(enabled = !model.filling, onLongClick = { keying = true }) { if (model.claudeKey.isEmpty()) keying = true else model.fillBits(message) },
+                        color = if (model.filling) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                }
+                if (model.fillStatus.isNotEmpty()) Hint(model.fillStatus, Modifier.padding(horizontal = 4.dp))
+                if (model.filling) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+            }
+            if (fits.isNotEmpty()) item {
+                Row(Modifier.padding(start = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SectionTitle("Claude's fields", Modifier.weight(1f))
+                    TextButton(enabled = fitsTicked.isNotEmpty(), onClick = { model.addFits(fitsTicked.toList()); fitsTicked.clear() }) { Text("Add ${fitsTicked.size} to the DBC") }
+                }
+                Hint("Nothing is added until you tick it and tap Add. Tap one to check it in the editor.", Modifier.padding(horizontal = 4.dp))
+            }
+            items(fits.size, key = { "fit:${fits[it].signal.start}" }) { index ->
+                val fit = fits[index]
+                val signal = fit.signal
+                Surface(onClick = { drafts[draftKey] = SignalDraft(null, signal) }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(fit in fitsTicked, onCheckedChange = { if (it) fitsTicked += fit else fitsTicked -= fit })
+                        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                            Text(signal.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                            Hint(bitsLabel(signal) + (if (signal.signed) " · signed" else "") + " · ×${"%.4g".format(signal.factor)}" + (if (signal.offset != 0.0) " ${"%+.4g".format(signal.offset)}" else "") +
+                                (if (signal.valueNames.isEmpty()) "" else " · " + signal.valueNames.entries.joinToString { "${it.key} ${it.value}" }) + " · " + fit.evidence)
+                        }
+                        Pill(if (fit.confidence <= LOW_FIT) "low" else "${(fit.confidence * 100).toInt()}%")
+                    }
+                }
             }
             if (guesses.isNotEmpty()) item {
                 SectionTitle("Suggested fields", Modifier.padding(start = 4.dp, top = 10.dp))
@@ -356,6 +395,9 @@ private fun BitGrid(frame: ByteArray?, activity: FrameStore.BitActivity?, window
 }
 
 /** How a signal's status shows after its name. */
+/** Claude's fits at or below this confidence show as low (few frames behind them). */
+private const val LOW_FIT = 0.3
+
 val STATUS_MARKS = mapOf("guess" to "  ?", "plotted" to "  ~", "confirmed" to "  ✓")
 
 /** A signal's place in the bit grid, by its bit number (what the editor's start bit is) and by byte and bit within it. */
