@@ -206,8 +206,6 @@ fun MarkerSheet(model: AppModel, onClose: () -> Unit) {
     }
 }
 
-private val EVENT = Regex("^E(\\d+)_")
-
 /** Asks for (or changes) the Anthropic API key, then [onAsk]; [sent] says what Claude is sent. */
 @Composable
 fun ClaudeKeyDialog(model: AppModel, title: String, sent: String, onClose: () -> Unit, onAsk: () -> Unit) {
@@ -244,7 +242,7 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
         }
     }
     // events: fields that changed together at one moment, by their number, to look at and name as one
-    val events = all.filter { it.at != null }.groupBy { EVENT.find(it.signal.name)?.groupValues?.get(1)?.toInt() ?: 0 }.filterKeys { it > 0 }.toSortedMap()
+    val events = model.signals.events(all)
     // what each event most likely was: the rarest named signal that changed with it (bus 8's gear, doors, belt…)
     // worked out once per decode, by the model
     val hints = model.eventHints
@@ -318,7 +316,8 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
                 if (model.claudeStatus.isNotEmpty() && model.claudeStatus != "Asking Claude…") Hint(model.claudeStatus)
                 // a live stream: decode again every 15 s as frames come in
                 if (model.live.source != LiveSource.NONE) FilterChip(selected = model.signals.keepDecoding, onClick = { model.signals.keepDecoding(!model.signals.keepDecoding) }, label = { Text("Keep decoding while streaming") })
-                if (model.signals.autoStatus.isNotEmpty()) Hint(model.signals.autoStatus, Modifier.padding(top = 8.dp))
+                (model.signals.autoStatus.ifEmpty { if (all.isEmpty()) "" else "${all.size} suggestions, ${all.size - plain} of them with a name or a check behind them" })
+                    .let { if (it.isNotEmpty()) Hint(it, Modifier.padding(top = 8.dp)) }
                 if (model.signals.decoding) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (plain > 0) FilterChip(selected = showPlain, onClick = { showPlain = !showPlain }, label = { Text("Show the $plain unnamed fields") })
