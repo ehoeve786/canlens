@@ -137,6 +137,23 @@ class AutoDecodeTest {
         assertTrue(AutoDecode.run(store, { null }, emptyList()).none { it.signal.name.startsWith("CHECKSUM_") })
     }
 
+    @Test fun aWarningMatrixOfZerosIsNoChecksum() {
+        // 0x4D1: all zeros but bit 28, on in 15 of 2135 frames; byte 3 = 0 = the sum and XOR of the others matches by accident
+        val store = FrameStore()
+        for (i in 0 until 2135) store.frame(i * 1_000_000L, 3, 0x4D1, byteArrayOf(0, 0, 0, if (i in 1000 until 1015) 0x10 else 0, 0, 0, 0, 0), 0, 8)
+        assertTrue(AutoDecode.run(store, { null }, emptyList()).none { it.signal.name.startsWith("CHECKSUM_") })
+    }
+
+    @Test fun aQuietMessagesTeslaChecksumIsStillFound() {
+        // only a counter moves; byte 7 is its Tesla checksum, so it takes 16 values
+        val id = 0x4D1
+        val store = FrameStore()
+        for (i in 0 until 2135) store.frame(i * 1_000_000L, 3, id, byteArrayOf((i and 15).toByte(), 0, 0, 0, 0, 0, 0, ((i and 15) + (id and 0xFF) + (id ushr 8)).toByte()), 0, 8)
+        val found = AutoDecode.run(store, { null }, emptyList()).single { it.signal.name.startsWith("CHECKSUM_") }
+        assertEquals("CHECKSUM_56", found.signal.name)
+        assertTrue(found.evidence, "Tesla's" in found.evidence)
+    }
+
     @Test fun overlappingMarkerWindowsEachCountTheirFlips() {
         val store = FrameStore()
         store.frame(0, 0, 0x100, byteArrayOf(0), 0, 1)

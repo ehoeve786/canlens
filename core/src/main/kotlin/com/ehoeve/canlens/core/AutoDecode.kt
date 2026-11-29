@@ -294,6 +294,9 @@ object AutoDecode {
         // are these less that byte. Most messages have no such byte
         var sums = IntArray(0)
         var xors = IntArray(0)
+        // which tests each value of the byte passed (1 Tesla's, 2 plain, 4 XOR): matches at one or two values alone, like
+        // 0 = the sum of a warning matrix's zeros, are no evidence
+        var seen = IntArray(0)
         val needed = p.size - p.size / 100
         val allowed = p.size - needed
         for (at in 0 until p.length) {
@@ -306,6 +309,7 @@ object AutoDecode {
             if (sums.isEmpty()) {
                 sums = IntArray(p.size)
                 xors = IntArray(p.size)
+                seen = IntArray(256)
                 for (k in 0 until p.size) {
                     var sum = 0
                     var x = 0
@@ -315,19 +319,23 @@ object AutoDecode {
                 }
             }
             var teslaMisses = 0; var plainMisses = 0; var xorMisses = 0
+            seen.fill(0)
             for (k in 0 until p.size) {
                 val actual = p.data[k * p.length + at].toInt() and 0xFF
                 val sum = sums[k] - actual
-                if (actual != (sum + idSum) and 0xFF) teslaMisses++
-                if (actual != sum and 0xFF) plainMisses++
-                if (actual != xors[k] xor actual) xorMisses++
+                var passed = 0
+                if (actual != (sum + idSum) and 0xFF) teslaMisses++ else passed = 1
+                if (actual != sum and 0xFF) plainMisses++ else passed = passed or 2
+                if (actual != xors[k] xor actual) xorMisses++ else passed = passed or 4
+                seen[actual] = seen[actual] or passed
                 // every test already failed: the rest of the frames can't change that
                 if (teslaMisses > allowed && plainMisses > allowed && xorMisses > allowed) break
             }
+            fun varied(test: Int) = seen.count { it and test != 0 } >= 4
             val how = when {
-                teslaMisses <= allowed -> "the sum of the other bytes and the ID (Tesla's)"
-                plainMisses <= allowed -> "the sum of the other bytes"
-                xorMisses <= allowed -> "the XOR of the other bytes"
+                teslaMisses <= allowed && varied(1) -> "the sum of the other bytes and the ID (Tesla's)"
+                plainMisses <= allowed && varied(2) -> "the sum of the other bytes"
+                xorMisses <= allowed && varied(4) -> "the XOR of the other bytes"
                 else -> crc(message, p, at, free, out) ?: continue
             }
             for (bit in at * 8 until at * 8 + 8) free[bit] = false
