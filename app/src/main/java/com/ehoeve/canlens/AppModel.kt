@@ -365,7 +365,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     fun askClaude(events: Map<Int, List<Suggestion>>) {
         val key = claudeKey
-        if (key.isEmpty() || events.isEmpty()) return
+        if (key.isEmpty() || events.isEmpty() || asking) return
+        asking = true
         claudeStatus = "Asking Claude…"
         viewModelScope.launch {
             claudeStatus = runCatching {
@@ -376,7 +377,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 for (answer in answers) {
                     val fields = events[answer.optInt("event")] ?: continue
                     fun field(label: String) = label.removePrefix("F").toIntOrNull()?.let { fields.getOrNull(it - 1) }
-                        ?.let { f -> signals.autoResults.firstOrNull { signals.key(it) == signals.key(f) } }
+                        ?.let { f -> val wanted = signals.key(f); signals.autoResults.firstOrNull { signals.key(it) == wanted } }
                     val list = answer.optJSONArray("fields") ?: continue
                     // one name for several separate fields of a message says nothing about each (they'd only differ by bit number)
                     val shared = (0 until list.length()).map { list.getJSONObject(it) }.filter { (it.optJSONArray("same")?.length() ?: 0) == 0 }
@@ -399,8 +400,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 asked -= events.values.map { fields -> fields.joinToString { f -> signals.key(f) } }
                 "Claude: ${it.message ?: it.javaClass.simpleName}"
             }
+            asking = false
         }
     }
+
+    /** A request to Claude about events is under way: the next decode's events wait for its answer. */
+    private var asking = false
 
     /** Claude's fields for bits of a message no DBC field covers, from [fillBits]: listed to tick, in a DBC only by [addFits]. */
     var claudeFits by mutableStateOf<List<Suggestion>>(emptyList()); private set
@@ -415,11 +420,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         fillStatus = "Asking Claude…"
         viewModelScope.launch {
             fillStatus = runCatching {
-                val report = withContext(Dispatchers.Default) { fillReport(message) }
+                val p = withContext(Dispatchers.Default) { store.payloads(message) }
+                val report = withContext(Dispatchers.Default) { fillReport(message, p) }
                 val answers = withContext(Dispatchers.IO) { Claude.ask(key, report, Claude.FILL) }
                 // other data was opened meanwhile: the answer is about frames that are gone
                 if (store.messages.getOrNull(message.index) !== message) return@runCatching ""
-                val fits = withContext(Dispatchers.Default) { fits(message, answers) }
+                val fits = withContext(Dispatchers.Default) { fits(message, answers, p) }
                 claudeFits = claudeFits.filter { it.message !== message } + fits
                 if (fits.isEmpty()) "Claude could tell no field" else "Claude proposes ${fits.size} fields: check them on a plot, tick the ones to add"
             }.getOrElse { "Claude: ${it.message ?: it.javaClass.simpleName}" }
@@ -437,10 +443,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * What Claude is told about [message] (its DBC fields, each uncovered bit's flips and share of 1s, Decode's fields for it,
      * named signals elsewhere that change when those bits do, the markers with its payload then).
      */
-    private fun fillReport(message: FrameStore.Message): String {
+    private fun fillReport(message: FrameStore.Message, p: FrameStore.Payloads): String {
         val decoder = dbc.decoder(message.bus, message.id)
         val known = decoder?.signals.orEmpty()
-        val p = store.payloads(message)
         val length = p.length
         val bits = length * 8
         // a paged field's bits are free on the other pages; flips are counted between frames of one page
@@ -470,9 +475,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             if (moved && (moments.isEmpty() || p.times[k] - moments.last() > FILL_SPAN)) moments += p.times[k]
         }
         val starts = IntArray(minOf(moments.size, FILL_MOMENTS)) { moments[(it.toLong() * moments.size / minOf(moments.size, FILL_MOMENTS)).toInt()] - FILL_SPAN / 2 }
-        // named signals of other messages that changed in those windows and rarely otherwise: one pass over the log
+        // named signals of other messages that changed in those windows and rarely otherwise: one pass over the log, counting those messages only
         val together = if (starts.size < 2) emptyList() else {
-            val (total, windows) = store.windowFlips(starts, FILL_SPAN)
+            val only = store.messages.let { all -> BooleanArray(all.size) { all[it] !== message && all[it].bus < 128 && dbc.decoder(all[it].bus, all[it].id)?.signals.orEmpty().isNotEmpty() } }
+            val (total, windows) = store.windowFlips(starts, FILL_SPAN, only)
             store.messages.flatMap { m ->
                 val inWindows = windows.getOrNull(m.index)
                 val all = total.getOrNull(m.index)
@@ -485,18 +491,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 }
             }.sortedByDescending { it.second }.take(FILL_TOGETHER).map { it.first }
         }
+        // every field the report describes, read in one pass
+        val decoded = signals.autoResults.filter { it.message === message }
+        val guessed = Analysis.guessFields(store, message, p).filter { g -> g.bits.none { it < bits && covered[it] } }
+        val lines = signals.fieldLines((known + decoded.map { it.signal } + guessed).map { message to it })
         val report = buildString {
             append("Car: Tesla Model Y. Message: bus ${message.bus} 0x${hexId(message.id)} ${decoder?.name.orEmpty()}, $length bytes, ${p.size} frames, ")
             append("%.1f Hz, %.0f s of log.\n".format(message.rate, seconds(store.lastTime - store.firstTime)))
             append("Its DBC fields (name start+size: values over the log | layout):\n")
-            for (s in known) append("  ").append(signals.fieldLine(message, s)).append(" | ${if (s.littleEndian) "little" else "big"}-endian${if (s.signed) ", signed" else ""}${if (s.isMultiplexor) ", multiplexor" else ""}, factor ${s.factor}, offset ${s.offset}\n")
+            for ((i, s) in known.withIndex()) append("  ").append(lines[i]).append(" | ${if (s.littleEndian) "little" else "big"}-endian${if (s.signed) ", signed" else ""}${if (s.isMultiplexor) ", multiplexor" else ""}, factor ${s.factor}, offset ${s.offset}\n")
             if (known.isEmpty()) append("  none\n")
             append("Bits no unpaged DBC field covers (bit: flips over the log${if (mux != null) ", within each page" else ""}, share of frames it is 1):\n")
             for (bit in 0 until bits) if (!covered[bit]) append("  $bit: ${flips[bit]} flips, ${if (p.size == 0) 0 else ones[bit] * 100L / p.size}%\n")
             append("The heuristic decoder's fields for it (name start+size: values over the log | evidence):\n")
-            val decoded = signals.autoResults.filter { it.message === message }
-            for (s in decoded) append("  ").append(signals.fieldLine(message, s.signal)).append(" | ${s.evidence}\n")
-            for (g in Analysis.guessFields(store, message)) if (g.bits.none { it < bits && covered[it] }) append("  field").append(signals.fieldLine(message, g)).append(" | grouped by how its bits flip\n")
+            for ((i, s) in decoded.withIndex()) append("  ").append(lines[known.size + i]).append(" | ${s.evidence}\n")
+            for (i in guessed.indices) append("  field").append(lines[known.size + decoded.size + i]).append(" | grouped by how its bits flip\n")
             append("Documented signals elsewhere that change at the same moments as the uncovered bits (${starts.size} moments; in how many, changes over the log):\n")
             for ((name, hits, changes) in together) append("  $name: $hits, $changes\n")
             if (together.isEmpty()) append("  none\n")
@@ -516,11 +525,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * Claude's [answers] as suggestions for [message]: inside the payload (either byte order), clear of the DBC's fields and of
      * each other on every page they share, unique DBC names; low confidence where they rest on few frames or flips.
      */
-    private fun fits(message: FrameStore.Message, answers: List<JSONObject>): List<Suggestion> {
+    private fun fits(message: FrameStore.Message, answers: List<JSONObject>, p: FrameStore.Payloads): List<Suggestion> {
         val decoder = dbc.decoder(message.bus, message.id)
         val placed = decoder?.signals.orEmpty().toMutableList()
         val names = placed.mapTo(HashSet()) { it.name }
-        val p = store.payloads(message)
         return answers.mapNotNull { o ->
             val words = o.optString("name")
             if (words == "unclear" || !Regex("[A-Za-z0-9]").containsMatchIn(words)) return@mapNotNull null
@@ -539,39 +547,108 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** For each event of the last decode, by its number: the rarest named signal that changed with it ([namedAt]). */
+    var eventHints by mutableStateOf<Map<Int, String?>>(emptyMap()); private set
+
     /** Events already sent to Claude, by their fields' bits: a stream's next decode doesn't ask about them again. */
     private val asked = HashSet<String>()
 
     init {
         // after each decode, the events not asked about yet go to Claude, when a key is set
         signals.afterDecode = {
-            // a batch at a time (a long answer is cut off): the rest go with the next decode
-            if (claudeKey.isNotEmpty()) askClaude(signals.events().filterValues { fields -> fields.joinToString { signals.key(it) } !in asked }
+            // what each event most likely was, worked out once per decode for the Decode screen
+            eventHints = emptyMap()
+            val events = signals.events().mapValues { it.value[0].at }.filterValues { it != null }
+            if (events.isNotEmpty()) viewModelScope.launch {
+                val numbers = events.keys.toList()
+                val found = withContext(Dispatchers.Default) { numbers.zip(namedAt(IntArray(numbers.size) { events[numbers[it]]!! })).toMap() }
+                if (signals.events().keys.containsAll(numbers)) eventHints = found
+            }
+            // a batch at a time (a long answer is cut off): the rest go with the next decode, or after the answer
+            if (claudeKey.isNotEmpty() && !asking) askClaude(signals.events().filterValues { fields -> fields.joinToString { signals.key(it) } !in asked }
                 .entries.take(CLAUDE_BATCH).associate { (number, fields) -> asked += fields.joinToString { signals.key(it) }; number to fields })
         }
     }
 
     /** Each event's moment, and every change over the whole log of its fields and of the rare named signals that changed with it. */
-    private fun eventReport(events: Map<Int, List<Suggestion>>): String = buildString {
+    private fun eventReport(events: Map<Int, List<Suggestion>>): String {
         val second = FrameStore.TICKS_PER_SECOND.toInt()
-        fun changes(key: PlotKey): String? {
-            val (decoder, signal) = signalOf(key) ?: return null
-            val message = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id } ?: return null
-            val s = store.series(message, decoder, signal)
-            if (s.size == 0) return null
-            fun v(x: Float) = signal.valueNames[x.toLong()] ?: "%g".format(x)
-            val moves = (1 until s.size).filter { s.values[it] != s.values[it - 1] }
-            return "bus ${key.bus} 0x${hexId(key.id)} ${decoder.name} bits ${signal.start}+${signal.size}: starts ${v(s.values[0])}" +
-                moves.take(12).joinToString("") { ", %.1f s -> %s".format(s.times[it], v(s.values[it])) } +
-                if (moves.size > 12) " (${moves.size} changes in all)" else ""
+        val timed = events.entries.filter { it.value[0].at != null }
+        val around = changedAround(IntArray(timed.size) { timed[it].value[0].at!! }, second).map { it.take(15) }
+        // every signal the report shows, read in one pass: its value at the start and every change (12 told, all counted)
+        val keys = LinkedHashSet<PlotKey>()
+        for ((i, entry) in timed.withIndex()) {
+            for (f in entry.value.take(CLAUDE_FIELDS)) keys += PlotKey(f.message.bus, f.message.id, f.signal.name)
+            for ((k, _) in around[i]) keys += k
         }
-        append("Car: Tesla Model Y. Times in seconds from the log's start (%.0f s long); each line: the value at the start, then every change.\n".format(seconds(store.lastTime)))
-        for ((number, fields) in events) {
-            val at = fields[0].at ?: continue
-            append("\nEvent $number at %.2f s%s\nIts undocumented fields:\n".format(seconds(at), store.clock(at)?.let { " ($it)" }.orEmpty()))
-            fields.take(CLAUDE_FIELDS).forEachIndexed { i, f -> changes(PlotKey(f.message.bus, f.message.id, f.signal.name))?.let { append("  F${i + 1} $it\n") } }
-            append("Documented signals that changed within a second of it, and rarely otherwise:\n")
-            for ((k, _) in changedSignals(at - second, at + second).take(15)) changes(k)?.let { append("  ${k.signal} $it\n") }
+        val requests = ArrayList<Triple<FrameStore.Message, DbcMessage, Signal>>()
+        val index = HashMap<PlotKey, Int>()
+        for (key in keys) {
+            val (decoder, signal) = signalOf(key) ?: continue
+            val message = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id } ?: continue
+            index[key] = requests.size
+            requests += Triple(message, decoder, signal)
+        }
+        val count = IntArray(requests.size)
+        val first = FloatArray(requests.size)
+        val previous = FloatArray(requests.size)
+        val moves = IntArray(requests.size)
+        val told = Array(requests.size) { StringBuilder() }
+        val signalFor = requests.map { it.third }
+        fun v(signal: Signal, x: Float) = signal.valueNames[x.toLong()] ?: "%g".format(x)
+        store.values(requests) { r, time, value ->
+            val x = value.toFloat()
+            if (count[r] == 0) first[r] = x
+            else if (x != previous[r]) {
+                if (moves[r] < 12) told[r].append(", %.1f s -> %s".format(time / FrameStore.TICKS_PER_SECOND.toFloat(), v(signalFor[r], x)))
+                moves[r]++
+            }
+            previous[r] = x
+            count[r]++
+        }
+        fun changes(key: PlotKey): String? {
+            val r = index[key] ?: return null
+            if (count[r] == 0) return null
+            val (message, decoder, signal) = requests[r]
+            return "bus ${message.bus} 0x${hexId(message.id)} ${decoder.name} bits ${signal.start}+${signal.size}: starts ${v(signal, first[r])}" + told[r] +
+                if (moves[r] > 12) " (${moves[r]} changes in all)" else ""
+        }
+        return buildString {
+            append("Car: Tesla Model Y. Times in seconds from the log's start (%.0f s long); each line: the value at the start, then every change.\n".format(seconds(store.lastTime)))
+            for ((i, entry) in timed.withIndex()) {
+                val (number, fields) = entry
+                val at = fields[0].at!!
+                append("\nEvent $number at %.2f s%s\nIts undocumented fields:\n".format(seconds(at), store.clock(at)?.let { " ($it)" }.orEmpty()))
+                fields.take(CLAUDE_FIELDS).forEachIndexed { k, f -> changes(PlotKey(f.message.bus, f.message.id, f.signal.name))?.let { append("  F${k + 1} $it\n") } }
+                append("Documented signals that changed within a second of it, and rarely otherwise:\n")
+                for ((k, _) in around[i]) changes(k)?.let { append("  ${k.signal} $it\n") }
+            }
+        }
+    }
+
+    /**
+     * For each moment in [times], what [changedSignals] gives for [half] before to [half] after it: the rare named
+     * signals that changed then, the rarest first. All of them in one pass over the log, counting the named messages only.
+     */
+    private fun changedAround(times: IntArray, half: Int): List<List<Pair<PlotKey, Int>>> {
+        if (times.isEmpty()) return emptyList()
+        val messages = store.messages
+        val decoders = Array(messages.size) { m -> if (messages[m].bus >= 128) null else dbc.decoder(messages[m].bus, messages[m].id)?.takeIf { it.signals.isNotEmpty() } }
+        val starts = times.map { it - half }.distinct().sorted().toIntArray()
+        val (total, windows) = store.windowFlips(starts, 2 * half, BooleanArray(messages.size) { decoders[it] != null })
+        return times.map { at ->
+            val w = starts.binarySearch(at - half)
+            messages.indices.flatMap { m ->
+                val decoder = decoders[m]
+                val all = total.getOrNull(m)
+                val inside = windows.getOrNull(m)?.get(w)
+                if (decoder == null || all == null || inside == null) return@flatMap emptyList()
+                decoder.signals.mapNotNull { s ->
+                    val changes = s.bits.sumOf { if (it < all.size) all[it] else 0 }
+                    val moved = s.bits.any { it < inside.size && inside[it] > 0 }
+                    if (moved && changes * 20 < messages[m].count) PlotKey(messages[m].bus, messages[m].id, s.name) to changes else null
+                }
+            }.sortedBy { it.second }
         }
     }
 
@@ -590,7 +667,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     fun namedAt(times: IntArray): List<String?> {
         val half = FrameStore.TICKS_PER_SECOND.toInt() / 2
-        val (total, windows) = store.windowFlips(IntArray(times.size) { times[it] - half }, 2 * half)
+        val only = store.messages.let { all -> BooleanArray(all.size) { all[it].bus < 128 && dbc.decoder(all[it].bus, all[it].id)?.signals.orEmpty().isNotEmpty() } }
+        val (total, windows) = store.windowFlips(IntArray(times.size) { times[it] - half }, 2 * half, only)
         val best = arrayOfNulls<Pair<String, Int>>(times.size)
         for (message in store.messages) {
             if (message.bus >= 128) continue

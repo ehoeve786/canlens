@@ -2,6 +2,7 @@ package com.ehoeve.canlens
 
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import androidx.compose.runtime.mutableIntStateOf
 import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
@@ -72,7 +73,21 @@ class SignalState(
         repeating?.cancel()
         keepDecoding = on
         repeating = if (!on) null else scope.launch {
-            while (live()) { if (!decoding) decodeEverything(); delay(15_000) }
+            // the pause starts when a decode ends, and is at least twice what it took: on a big store a decode is
+            // long, and back to back they would keep a core busy all through the stream. No new frames, no decode
+            var decodedAt = -1L
+            var took = 0L
+            while (live()) {
+                val frames = store.frameCount
+                if (!decoding && frames != decodedAt) {
+                    val began = System.nanoTime()
+                    decodedAt = frames
+                    decodeEverything()
+                    decodeJob?.join()
+                    took = (System.nanoTime() - began) / 1_000_000
+                }
+                delay(maxOf(15_000L, 2 * took))
+            }
             keepDecoding = false
         }
     }
@@ -137,7 +152,8 @@ class SignalState(
         decodeJob = scope.launch {
             val result = withContext(Dispatchers.Default) {
                 runCatching {
-                    val known = { message: FrameStore.Message -> dbc.decoder(message.bus, message.id) }
+                    // the decoder asks for every message's DBC entry: a decode cancelled (other data opened) stops there
+                    val known = { message: FrameStore.Message -> ensureActive(); dbc.decoder(message.bus, message.id) }
                     val found = (AutoDecode.fromReadings(store, known, readings) + AutoDecode.run(store, known, done) { step -> launch(Dispatchers.Main) { if (started == generation) autoStatus = step } }).filter { key(it) !in rejected }
                     // a message no DBC defines for its bus that one of them defines for another (the party bus carries the
                     // chassis' DAS_status): that definition, checked against these frames, in place of Decode's own guesses
@@ -252,20 +268,46 @@ class SignalState(
         buildString {
             append("CANLens decode report: ${store.frameCount} frames, ${store.messages.size} messages, %.0f s.\n".format((store.lastTime - store.firstTime) / FrameStore.TICKS_PER_SECOND))
             append("bus id signal bits: values seen (min..max, distinct, changes) | what Decode found\n")
-            for (s in autoResults) append("${s.message.bus} %X ".format(s.message.id)).append(fieldLine(s.message, s.signal)).append(" | ${s.evidence}\n")
+            val results = autoResults
+            val lines = fieldLines(results.map { it.message to it.signal })
+            for ((i, s) in results.withIndex()) append("${s.message.bus} %X ".format(s.message.id)).append(lines[i]).append(" | ${s.evidence}\n")
         }
     }
 
-    /** [signal] of [message] and how its values behaved over the whole log: "name start+size: min..max, n values, n changes". Off the main thread. */
-    fun fieldLine(message: FrameStore.Message, signal: Signal): String = buildString {
+    /**
+     * Each of [fields] (a signal of a message) and how its values behaved over the whole log: "name start+size: min..max,
+     * n values, n changes". All of them read in one pass over the log. Off the main thread.
+     */
+    fun fieldLines(fields: List<Pair<FrameStore.Message, Signal>>): List<String> {
         // a paged field is measured on its own page's frames: with the selector the DBC or Decode has for the message
-        val selector = dbc.decoder(message.bus, message.id)?.multiplexor ?: autoResults.firstOrNull { it.message === message && it.signal.isMultiplexor }?.signal
-        val series = store.series(message, DbcMessage(message.id, "", message.data.size, listOfNotNull(selector, signal)), signal)
-        val stats = Analysis.stats(series, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY)
-        val distinct = (0 until series.size).mapTo(HashSet()) { series.values[it] }.size
-        append("${signal.name} ${signal.start}+${signal.size}")
-        if (signal.muxValue >= 0) append(" (page ${signal.muxValue})")
-        if (stats != null) append(": %s..%s, %d values, %d changes".format(stats[0], stats[1], distinct, stats[3].toInt()))
+        val requests = fields.map { (message, signal) ->
+            val selector = dbc.decoder(message.bus, message.id)?.multiplexor ?: autoResults.firstOrNull { it.message === message && it.signal.isMultiplexor }?.signal
+            Triple(message, DbcMessage(message.id, "", message.data.size, listOfNotNull(selector, signal)), signal)
+        }
+        // as Analysis.stats sums up a series: lowest, highest, changes; and the different values
+        val count = IntArray(fields.size)
+        val low = FloatArray(fields.size) { Float.MAX_VALUE }
+        val high = FloatArray(fields.size) { -Float.MAX_VALUE }
+        val changes = IntArray(fields.size)
+        val previous = FloatArray(fields.size)
+        val values = Array(fields.size) { HashSet<Float>() }
+        store.values(requests) { r, _, value ->
+            val v = value.toFloat()
+            // a value the same as the one before is in the set already (compared by its bits, as the set does)
+            if (count[r] == 0 || java.lang.Float.floatToIntBits(v) != java.lang.Float.floatToIntBits(previous[r])) values[r] += v
+            if (count[r] > 0 && v != previous[r]) changes[r]++
+            count[r]++
+            if (v < low[r]) low[r] = v
+            if (v > high[r]) high[r] = v
+            previous[r] = v
+        }
+        return fields.mapIndexed { r, (_, signal) ->
+            buildString {
+                append("${signal.name} ${signal.start}+${signal.size}")
+                if (signal.muxValue >= 0) append(" (page ${signal.muxValue})")
+                if (count[r] > 0) append(": %s..%s, %d values, %d changes".format(low[r], high[r], values[r].size, changes[r]))
+            }
+        }
     }
 
     /**

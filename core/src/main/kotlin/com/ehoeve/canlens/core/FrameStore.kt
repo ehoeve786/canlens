@@ -281,14 +281,18 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             val size = chunk.size
             if (size == 0 || chunk.time[size - 1] < fromTime) continue
             if (chunk.time[0] > toTime) break
-            for (i in 0 until size) {
+            val blob = chunk.blob.reader()
+            // frames are in time order: the first one in the window is found by halving, not by reading up to it
+            var first = 0
+            if (chunk.time[0] < fromTime) { var high = size - 1; while (first < high) { val mid = (first + high) ushr 1; if (chunk.time[mid] >= fromTime) high = mid else first = mid + 1 } }
+            for (i in first until size) {
                 if (chunk.message[i] != wanted) continue
                 val t = chunk.time[i]
                 if (t < fromTime || t > toTime) continue
                 val start = chunk.start(i)
                 val length = chunk.end[i] - start
                 if (!signal.fits(length)) continue
-                chunk.blob.get(start, frame, 0, length)
+                blob.get(start, frame, 0, length)
                 if (multiplexor != null && (!multiplexor.fits(length) || multiplexor.raw(frame, 0) != signal.muxValue.toLong())) continue
                 if (n == times.size) { times = times.copyOf(n * 2); values = values.copyOf(n * 2) }
                 times[n] = t / TICKS_PER_SECOND.toFloat()
@@ -428,11 +432,12 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
     }
 
     /**
-     * Bit flips of every message in each of the windows [starts]`[w]`..starts[w] + [span] (ascending; a frame in two
-     * overlapping windows counts in the later), and in all frames, in one pass. `[m][w]` is null where message m had
-     * no flips in window w. Index = byte * 8 + bit, as in [bitActivity].
+     * Bit flips of every message (those [only] marks, by message index, when given) in each of the windows
+     * [starts]`[w]`..starts[w] + [span] (ascending; a frame in overlapping windows counts in each), and in all frames, in
+     * one pass. `[m][w]` is null where message m had no flips in window w. Index = byte * 8 + bit, as in [bitActivity];
+     * the counters are as long as the message's payload (longer when a longer frame flips past it), so read them with a bound.
      */
-    fun windowFlips(starts: IntArray, span: Int): Pair<Array<IntArray?>, Array<Array<IntArray?>?>> {
+    fun windowFlips(starts: IntArray, span: Int, only: BooleanArray? = null): Pair<Array<IntArray?>, Array<Array<IntArray?>?>> {
         val held = held
         val known = held.messages
         val total = arrayOfNulls<IntArray>(known.size)
@@ -444,12 +449,12 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             val blob = chunk.blob.reader()
             for (i in 0 until chunk.size) {
                 val m = chunk.message[i].toInt() and 0xFFFF
-                if (m >= known.size) continue
+                if (m >= known.size || (only != null && (m >= only.size || !only[m]))) continue
                 val start = chunk.start(i)
                 val length = chunk.end[i] - start
                 blob.get(start, frame, 0, length)
                 val first = previous[m] == null
-                val last = previous[m] ?: ByteArray(MAX_PAYLOAD).also { previous[m] = it; total[m] = IntArray(MAX_PAYLOAD * 8) }
+                val last = previous[m] ?: ByteArray(MAX_PAYLOAD).also { previous[m] = it; total[m] = IntArray(known[m].data.size.coerceAtLeast(1) * 8) }
                 val t = chunk.time[i]
                 // the latest window started by now; earlier ones still open overlap it, and count the flip too
                 var w = java.util.Arrays.binarySearch(starts, t).let { if (it < 0) -it - 2 else it }
@@ -461,10 +466,15 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
                         var changed = (current xor before) and 0xFF
                         while (changed != 0) {
                             val bit = b * 8 + Integer.numberOfTrailingZeros(changed)
+                            // a frame longer than the payload was when counting began: its counters grow to hold it
+                            if (bit >= total[m]!!.size) total[m] = total[m]!!.copyOf(MAX_PAYLOAD * 8)
                             total[m]!![bit]++
                             var j = w
                             while (j >= 0 && t <= starts[j] + span) {
-                                (windows[m] ?: arrayOfNulls<IntArray>(starts.size).also { windows[m] = it }).let { it[j] ?: IntArray(MAX_PAYLOAD * 8).also { counts -> it[j] = counts } }[bit]++
+                                val inWindows = windows[m] ?: arrayOfNulls<IntArray>(starts.size).also { windows[m] = it }
+                                var counts = inWindows[j] ?: IntArray(total[m]!!.size).also { inWindows[j] = it }
+                                if (bit >= counts.size) counts = counts.copyOf(MAX_PAYLOAD * 8).also { inWindows[j] = it }
+                                counts[bit]++
                                 j--
                             }
                             changed = changed and (changed - 1)
@@ -541,20 +551,64 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
 
     fun payloads(message: Message): Payloads {
         val length = message.data.size.coerceAtLeast(1)
-        var times = IntArray(1024)
-        var data = ByteArray(1024 * length)
+        // its frame count, exact for a log; a live store may have dropped some, and frames may still arrive
+        val capacity = minOf(message.count, (Int.MAX_VALUE / length).toLong()).toInt().coerceAtLeast(16)
+        var times = IntArray(capacity)
+        var data = ByteArray(capacity * length)
         var n = 0
         val wanted = message.index.toShort()
         for (chunk in chunks) {
+            val blob = chunk.blob.reader()
             for (i in 0 until chunk.size) {
                 if (chunk.message[i] != wanted) continue
                 if (n == times.size) { times = times.copyOf(n * 2); data = data.copyOf(n * 2 * length) }
                 val start = chunk.start(i)
-                chunk.blob.get(start, data, n * length, minOf(length, chunk.end[i] - start))
+                blob.get(start, data, n * length, minOf(length, chunk.end[i] - start))
                 times[n++] = chunk.time[i]
             }
         }
         return Payloads(times, data, length, n)
+    }
+
+    /** Receives what [values] reads: request [request]'s value at [time] (ticks). */
+    fun interface ValueSink {
+        fun value(request: Int, time: Int, value: Double)
+    }
+
+    /**
+     * The values of several signals, each (message, its DBC message for the page selector, signal) as [series] reads
+     * it (frames too short, or of another page, left out), in time order, in one pass over the store.
+     */
+    fun values(requests: List<Triple<Message, DbcMessage, Signal>>, sink: ValueSink) {
+        val held = held
+        val known = held.messages
+        // by message index: the requests about it
+        val asked = arrayOfNulls<IntArray>(known.size)
+        for ((r, request) in requests.withIndex()) {
+            val m = request.first.index
+            if (m < asked.size) asked[m] = (asked[m] ?: IntArray(0)) + r
+        }
+        val multiplexors = Array(requests.size) { r -> requests[r].third.takeIf { it.muxValue >= 0 }?.let { requests[r].second.multiplexor } }
+        val frame = ByteArray(MAX_PAYLOAD)
+        for (chunk in held.chunks) {
+            val blob = chunk.blob.reader()
+            for (i in 0 until chunk.size) {
+                val m = chunk.message[i].toInt() and 0xFFFF
+                val wanted = if (m < asked.size) asked[m] else null
+                if (wanted == null) continue
+                val start = chunk.start(i)
+                val length = chunk.end[i] - start
+                blob.get(start, frame, 0, length)
+                val t = chunk.time[i]
+                for (r in wanted) {
+                    val signal = requests[r].third
+                    if (!signal.fits(length)) continue
+                    val multiplexor = multiplexors[r]
+                    if (multiplexor != null && (!multiplexor.fits(length) || multiplexor.raw(frame, 0) != signal.muxValue.toLong())) continue
+                    sink.value(r, t, signal.physical(signal.raw(frame, 0)))
+                }
+            }
+        }
     }
 
     /** One row of the fixed view: what a message last sent, and how many frames it had sent by then. */

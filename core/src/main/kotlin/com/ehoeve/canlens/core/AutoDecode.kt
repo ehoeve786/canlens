@@ -88,15 +88,15 @@ object AutoDecode {
             val tolerance = (wanted.max() - wanted.min()) * 0.02
             val clockLike = followsTheClock(sorted, tolerance)
             // the best three once the fields a DBC already has are left out (a limit before that could leave none)
-            val matches = Analysis.findByValue(store, points, tolerance, Int.MAX_VALUE)
+            // the fields' raw values at the readings: searched, and the rounded scale checked against them
+            val snapshots = store.snapshots(IntArray(sorted.size) { sorted[it].first })
+            val matches = Analysis.findByValue(store, points, tolerance, Int.MAX_VALUE, snapshots)
                 .filter { match -> known(match.message)?.signals.orEmpty().none { signal -> signal.bits.any { it in match.signal.bits } } }.take(3)
-            // the fields' raw values at the readings, to check the rounded scale against
-            val snapshots = if (matches.isEmpty()) null else store.snapshots(IntArray(sorted.size) { sorted[it].first })
             matches.mapNotNull { match ->
                 val found = match.signal
                 val m = match.message.index
                 val plain = Signal("", found.start, found.size, found.littleEndian, found.signed, 1.0, 0.0, "", -1, false)
-                val raw = DoubleArray(sorted.size) { k -> plain.physical(plain.raw(snapshots!!.data[m], k * snapshots.length[m])) }
+                val raw = DoubleArray(sorted.size) { k -> plain.physical(plain.raw(snapshots.data[m], k * snapshots.length[m])) }
                 fun fits(scale: Pair<Double, Double>) = raw.indices.all { abs(raw[it] * scale.first + scale.second - wanted[it]) <= tolerance }
                 val tidied = Analysis.tidy(found.factor, found.offset)
                 val tidyFits = fits(tidied)
@@ -132,6 +132,10 @@ object AutoDecode {
         val name = signal.name.lowercase()
         if (p.size < 20 || signal.muxValue >= 0 || signal.isMultiplexor || "count" in name || "checksum" in name || "crc" in name) return null
         val ones = if (signal.size >= 64) -1L else (1L shl signal.size) - 1
+        if (signal.size >= 4) {
+            for (k in 0 until p.size) if (signal.raw(p.data, k * p.length) and ones != ones) return null
+            return "always reads its highest value (not available)"
+        }
         var changes = 0
         var top = 0
         var previous = 0L
@@ -149,6 +153,8 @@ object AutoDecode {
     }
 
     private const val GRID = 400
+    /** Blocks the grid is summed in to rule out pairs that can't correlate (see [unlikely]); [GRID] is a multiple. */
+    private const val BLOCKS = 8
     /** A pause longer than this (ticks, 30 s) separates stretches of data: two logs, or a drive and a charge. */
     private const val GAP = 300_000
     private const val MATCH = 0.95
@@ -177,10 +183,16 @@ object AutoDecode {
         // an id's messages on all buses are loaded together, as they are compared; a long log a part at a time, as all
         // its frames at once would not fit; the results are kept in the order of the messages
         val layouts = arrayOfNulls<List<Suggestion>>(messages.size)
+        // every marker's window, 1 s before to 2 s after it
+        val second = FrameStore.TICKS_PER_SECOND.toInt()
+        val starts = markers.map { it.first - second }.distinct().sorted().toIntArray()
+        val total = arrayOfNulls<IntArray>(messages.size)
+        val windows = arrayOfNulls<Array<IntArray?>>(messages.size)
         for (batch in Analysis.batches(store, messages.groupBy { it.id }.values.toList())) {
             val loaded = Analysis.payloads(store, batch.flatten())
             for (group in batch) {
                 for (message in group) layouts[message.index] = decode(message, group, loaded, known, rare)
+                if (starts.isNotEmpty()) for (message in group) windowFlips(loaded.getValue(message.index), starts, 3 * second, message.index, total, windows)
                 for (message in group) loaded.remove(message.index)
             }
         }
@@ -189,10 +201,6 @@ object AutoDecode {
         if (markers.isNotEmpty()) progress("Looking at what changed at ${markers.size} markers")
         // repeats of an action, and its two halves ("door open", "door closed"), are one test: the bit must change at every one
         if (markers.isNotEmpty()) {
-            // every marker's window, 1 s before to 2 s after it, counted in one pass
-            val second = FrameStore.TICKS_PER_SECOND.toInt()
-            val starts = markers.map { it.first - second }.distinct().sorted().toIntArray()
-            val (total, windows) = store.windowFlips(starts, 3 * second)
             for ((action, times) in markers.groupBy({ it.second.replace(HALF, "").trim().ifEmpty { it.second }.lowercase() }, { it.first }))
                 changedOnlyAt(store, known, total, windows, times.map { starts.binarySearch(it - second) }.distinct(), action, result)
         }
@@ -264,9 +272,13 @@ object AutoDecode {
         val wanted = HashMap<java.nio.ByteBuffer, Int>(n * 2)
         for (k in 0 until n) wanted.merge(java.nio.ByteBuffer.wrap(mine.data, k * mine.length, mine.length).slice(), 1, Int::plus)
         var found = 0
+        // a buffer's hash and equality are those of the bytes between its position and limit
+        val bytes = java.nio.ByteBuffer.wrap(other.data)
+        val view = bytes as java.nio.Buffer
         for (k in 0 until other.size) {
             if (wanted.isEmpty() || found * 10 >= n * 9) break
-            found += wanted.remove(java.nio.ByteBuffer.wrap(other.data, k * other.length, other.length).slice()) ?: 0
+            view.clear(); view.position(k * other.length); view.limit(k * other.length + other.length)
+            found += wanted.remove(bytes) ?: 0
         }
         return found * 10 >= n * 9
     }
@@ -278,16 +290,10 @@ object AutoDecode {
     private fun checksums(message: FrameStore.Message, p: FrameStore.Payloads, free: BooleanArray, out: MutableList<Suggestion>) {
         if (p.length < 2 || p.size < 8) return
         val idSum = (message.id and 0xFF) + (message.id ushr 8 and 0xFF)
-        // each frame's sum and XOR of all its bytes, once: those of all bytes but one are these less that byte
-        val sums = IntArray(p.size)
-        val xors = IntArray(p.size)
-        for (k in 0 until p.size) {
-            var sum = 0
-            var x = 0
-            for (b in 0 until p.length) { val v = p.data[k * p.length + b].toInt() and 0xFF; sum += v; x = x xor v }
-            sums[k] = sum
-            xors[k] = x
-        }
+        // each frame's sum and XOR of all its bytes, once, when a byte is first worth testing: those of all bytes but one
+        // are these less that byte. Most messages have no such byte
+        var sums = IntArray(0)
+        var xors = IntArray(0)
         val needed = p.size - p.size / 100
         val allowed = p.size - needed
         for (at in 0 until p.length) {
@@ -297,6 +303,17 @@ object AutoDecode {
             if ((1 until p.size).none { k -> p.data[k * p.length + at].toInt() and 0xFF != first }) continue
             // a byte that is another byte repeated ([x, x], or x beside zeros) is that byte's sum and XOR too
             if ((0 until p.length).any { o -> o != at && (0 until p.size).all { k -> p.data[k * p.length + at] == p.data[k * p.length + o] } }) continue
+            if (sums.isEmpty()) {
+                sums = IntArray(p.size)
+                xors = IntArray(p.size)
+                for (k in 0 until p.size) {
+                    var sum = 0
+                    var x = 0
+                    for (b in 0 until p.length) { val v = p.data[k * p.length + b].toInt() and 0xFF; sum += v; x = x xor v }
+                    sums[k] = sum
+                    xors[k] = x
+                }
+            }
             var teslaMisses = 0; var plainMisses = 0; var xorMisses = 0
             for (k in 0 until p.size) {
                 val actual = p.data[k * p.length + at].toInt() and 0xFF
@@ -370,8 +387,8 @@ object AutoDecode {
         val result = IntArray(p.length * 8)
         val n = rows?.size ?: p.size
         for (i in 1 until n) {
-            val a = (rows?.get(i - 1) ?: (i - 1)) * p.length
-            val b = (rows?.get(i) ?: i) * p.length
+            val a = (if (rows == null) i - 1 else rows[i - 1]) * p.length
+            val b = (if (rows == null) i else rows[i]) * p.length
             for (byte in 0 until p.length) {
                 var changed = (p.data[a + byte].toInt() xor p.data[b + byte].toInt()) and 0xFF
                 while (changed != 0) { result[byte * 8 + Integer.numberOfTrailingZeros(changed)]++; changed = changed and (changed - 1) }
@@ -385,19 +402,23 @@ object AutoDecode {
         val all = flips(p, null)
         val selector = known ?: multiplexor(p, free, all)
         if (selector == null) { fields(message, p, null, free, all, -1, out, rare); return }
-        // frames grouped by the selector's value, and the flips between consecutive frames of the same group
-        val groups = HashMap<Long, ArrayList<Int>>()
-        for (k in 0 until p.size) groups.getOrPut(selector.raw(p.data, k * p.length)) { ArrayList() } += k
+        // frames grouped by the selector's value (in order of value, each group's frames in order), and the flips between
+        // consecutive frames of the same group
+        val value = LongArray(p.size) { selector.raw(p.data, it * p.length) }
+        val keys = value.copyOf().also { it.sort() }.let { sorted -> var n = 0; for (k in sorted.indices) if (k == 0 || sorted[k] != sorted[k - 1]) sorted[n++] = sorted[k]; sorted.copyOf(n) }
+        val group = IntArray(p.size) { java.util.Arrays.binarySearch(keys, value[it]) }
+        val rowsOf = Array(keys.size) { IntArray(0) }.also { rows -> val count = IntArray(keys.size); for (g in group) count[g]++; for (g in keys.indices) rows[g] = IntArray(count[g]) }
+        run { val filled = IntArray(keys.size); for (k in 0 until p.size) rowsOf[group[k]][filled[group[k]]++] = k }
         val within = IntArray(all.size)
-        val perGroup = groups.mapValues { (_, rows) -> flips(p, rows.toIntArray()).also { f -> for (i in f.indices) within[i] += f[i] } }
+        val perGroup = Array(keys.size) { g -> flips(p, rowsOf[g]).also { f -> for (i in f.indices) within[i] += f[i] } }
         for (bit in selector.bits) free[bit] = false
         if (known == null) out += Suggestion(message, field("MUX_${selector.start}", selector.start, selector.size, multiplexor = true),
-            "Multiplexor: the rest of the frame only makes sense per value of this field (${groups.size} values)", 0.7)
+            "Multiplexor: the rest of the frame only makes sense per value of this field (${keys.size} values)", 0.7)
         // bits that behave the same whatever the selector says are ordinary signals; the rest belong to one value each
         val shared = BooleanArray(all.size) { free[it] && within[it] * 2 >= all[it] }
         fields(message, p, null, shared, all, -1, out, rare)
         val own = BooleanArray(all.size) { free[it] && !shared[it] }
-        for ((value, rows) in groups.entries.sortedBy { it.key }) fields(message, p, rows.toIntArray(), own, perGroup[value]!!, value.toInt(), out, rare)
+        for (g in keys.indices) fields(message, p, rowsOf[g], own, perGroup[g], keys[g].toInt(), out, rare)
     }
 
     /**
@@ -424,11 +445,8 @@ object AutoDecode {
             var distinct = 0
             var changes = 0
             var steps = 0
-            var consecutive = 0L
-            var sameValue = 0L
             scan@ for (s in 0 until stretches) {
                 val from = if (stretches == 1) 0 else ((p.size - stretch).toLong() * s / (stretches - 1)).toInt()
-                lastAt.fill(-1)
                 var previous = 0L
                 for (k in from until from + stretch) {
                     val value = candidate.raw(p.data, k * p.length)
@@ -436,9 +454,21 @@ object AutoDecode {
                     if (k > from && (value - previous) and ones == 1L) steps++
                     previous = value
                     val v = value.toInt()
+                    if (!seen[v]) { seen[v] = true; if (++distinct > 16) break@scan }
+                }
+            }
+            // a counter also changes in every frame and repeats its values, but it counts up by one; a selector doesn't
+            if (steps >= (frames - stretches) * 0.9) continue
+            if (distinct !in 2..16 || changes < frames * 0.3) continue
+            var consecutive = 0L
+            var sameValue = 0L
+            for (s in 0 until stretches) {
+                val from = if (stretches == 1) 0 else ((p.size - stretch).toLong() * s / (stretches - 1)).toInt()
+                lastAt.fill(-1)
+                for (k in from until from + stretch) {
+                    val v = candidate.raw(p.data, k * p.length).toInt()
                     val earlier = lastAt[v]
                     lastAt[v] = k
-                    if (!seen[v]) { seen[v] = true; if (++distinct > 16) break@scan }
                     val row = k * p.length
                     for (byte in 0 until p.length) {
                         val now = p.data[row + byte].toInt()
@@ -447,9 +477,7 @@ object AutoDecode {
                     }
                 }
             }
-            // a counter also changes in every frame and repeats its values, but it counts up by one; a selector doesn't
-            if (steps >= (frames - stretches) * 0.9) continue
-            if (distinct in 2..16 && changes >= frames * 0.3 && consecutive >= frames / 2 && sameValue * 2 < consecutive) return candidate
+            if (consecutive >= frames / 2 && sameValue * 2 < consecutive) return candidate
         }
         return null
     }
@@ -482,7 +510,9 @@ object AutoDecode {
         for (segment in Analysis.joinCarries(segments(flips, allowed), p, rows)) {
             val size = segment.size
             val start = segment.start
-            val distinct = HashSet<Long>()
+            // up to 17 different values, unboxed (a set of boxed numbers costs an allocation a frame)
+            val distinct = LongArray(17)
+            var distinctCount = 0
             var steps = 0
             var wraps = 0
             var signedWraps = 0
@@ -501,9 +531,9 @@ object AutoDecode {
             var atOnes = 0
             var belowOnes = 0L
             for (i in 0 until n) {
-                val row = rows?.get(i) ?: i
+                val row = if (rows == null) i else rows[i]
                 val value = segment.raw(p.data, row * p.length)
-                if (distinct.size <= 16) distinct += value
+                if (distinctCount <= 16 && (i == 0 || value != previous)) { var d = 0; while (d < distinctCount && distinct[d] != value) d++; if (d == distinctCount) distinct[distinctCount++] = value }
                 if (value > highest) highest = value
                 if (value < lowest) { lowest = value; atLowest = 0 }
                 if (value == lowest) atLowest++
@@ -530,7 +560,7 @@ object AutoDecode {
                 mux < 0 && size in 2..8 && n >= 8 && steps >= (n - 1) * 0.9 ->
                     Suggestion(message, field("COUNTER_$start", start, size), (if (highest < half * 2 - 1) "Counter: goes up by one in every frame, 0 to $highest" else "Counter: goes up by one in every frame"), 0.9)
                 size == 1 -> Suggestion(message, field("${prefix}FLAG_$start", start, 1, mux = mux), "Flag: a single bit that changes", 0.4)
-                size <= 8 && distinct.size <= 8 -> Suggestion(message, field("${prefix}STATE_$start", start, size, mux = mux), "State: takes ${distinct.size} different values", 0.4)
+                size <= 8 && distinctCount <= 8 -> Suggestion(message, field("${prefix}STATE_$start", start, size, mux = mux), "State: takes $distinctCount different values", 0.4)
                 else -> {
                     // all ones now and then, far above every other reading: the maker's "not available" (read as signed it would be a lone -1)
                     val sna = size >= 8 && atOnes in 1 until n && belowOnes < (half * 2 - 1) / 10 * 9
@@ -559,7 +589,28 @@ object AutoDecode {
      * and the same for its changes from one moment to the next. Two signals that only both drift, or both step once,
      * agree in value but not in when they change.
      */
-    private class Vector(val values: FloatArray, val changes: FloatArray, val mean: Double, val spread: Double, /** How many different values it took. */ val distinct: Int)
+    private class Vector(val values: FloatArray, val changes: FloatArray, val mean: Double, val spread: Double, /** How many different values it took. */ val distinct: Int,
+                         /** [values] summed in [BLOCKS] equal blocks and scaled, for [unlikely]. */ val blocks: FloatArray)
+
+    /** [values]' sums over [BLOCKS] equal blocks, each divided by the square root of its length: the projection onto those blocks. */
+    private fun blocks(values: FloatArray): FloatArray {
+        val size = values.size / BLOCKS
+        val scale = 1.0 / sqrt(size.toDouble())
+        return FloatArray(BLOCKS) { b -> var sum = 0.0; for (k in b * size until (b + 1) * size) sum += values[k]; (sum * scale).toFloat() }
+    }
+
+    /**
+     * True when the correlation of [a] and [b] can't reach [r] in either direction, from their block sums alone: both have
+     * length 1, so a correlation of r means a distance of sqrt(2 - 2r) from b (or -b), and their block sums can only be
+     * closer than that. With a margin for float rounding; never true for a pair that reaches [r].
+     */
+    private fun unlikely(a: Vector, b: Vector, r: Float): Boolean {
+        var plus = 0.0
+        var minus = 0.0
+        for (k in 0 until BLOCKS) { val x = a.blocks[k]; val y = b.blocks[k]; plus += (x - y) * (x - y); minus += (x + y) * (x + y) }
+        val bound = 2.0 - 2.0 * r + 0.02
+        return plus > bound && minus > bound
+    }
 
     private fun normalized(raw: DoubleArray): FloatArray? {
         val mean = raw.average()
@@ -597,7 +648,10 @@ object AutoDecode {
         if (spread < 1e-12 || steps.count { it != 0.0 } < MIN_CHANGES) return null
         val changes = normalized(steps) ?: return null
         val norm = sqrt(spread)
-        return Vector(FloatArray(GRID) { ((raw[it] - mean) / norm).toFloat() }, changes, mean, norm, raw.toHashSet().size)
+        val bits = LongArray(raw.size) { java.lang.Double.doubleToLongBits(raw[it]) }.also { it.sort() }
+        val distinct = bits.indices.count { it == 0 || bits[it] != bits[it - 1] }
+        val values = FloatArray(GRID) { ((raw[it] - mean) / norm).toFloat() }
+        return Vector(values, changes, mean, norm, distinct, blocks(values))
     }
 
     /** Renames and scales the unnamed fields that follow a decoded signal: the same quantity sent again, often on another bus. */
@@ -607,10 +661,18 @@ object AutoDecode {
         val segments = ArrayList<IntArray>()
         var from = store.firstTime
         var last = from
-        for (chunk in store.chunks) for (i in 0 until chunk.size) {
-            val t = chunk.time[i]
-            if (t - last > GAP) { segments += intArrayOf(from, last); from = t }
-            if (t > last) last = t
+        for (chunk in store.chunks) {
+            val size = chunk.size
+            if (size == 0) continue
+            // frames are in time order: a chunk that starts within a pause's length of the last frame and spans less has none
+            val begin = chunk.time[0]
+            val end = chunk.time[size - 1]
+            if (begin - last <= GAP && end - begin <= GAP && end >= begin) { if (end > last) last = end; continue }
+            for (i in 0 until size) {
+                val t = chunk.time[i]
+                if (t - last > GAP) { segments += intArrayOf(from, last); from = t }
+                if (t > last) last = t
+            }
         }
         segments += intArrayOf(from, last)
         val active = segments.sumOf { (it[1] - it[0]).toLong() }.coerceAtLeast(1)
@@ -645,12 +707,16 @@ object AutoDecode {
         // slow modules answer late: a match may lag by up to 2 s, tried only where the plain match is already promising
         // (none when the grid's moments are more than 2 s apart: a shift of one would be a longer lag than that)
         val lags = (2.0 / step).toInt().coerceIn(0, 20)
+        // each field's vector, once: a field that has none (it doesn't move enough) is not worked out again
         val vectors = HashMap<Int, Vector?>()
+        fun vectorOf(i: Int): Vector? = if (vectors.containsKey(i)) vectors[i] else vector(snapshots, suggestions[i].message.index, suggestions[i].signal).also { vectors[i] = it }
+        // only a correlation of at least this can end up the best match: lagged ones are looked for only from 0.6 up
+        val worth = if (lags == 0) MATCH.toFloat() else 0.6f
         if (references.isNotEmpty()) for (i in suggestions.indices) {
             val suggestion = suggestions[i]
             val field = suggestion.signal
             if (suggestion.confidence > 0.5 || field.muxValue >= 0 || suggestion.message.index >= snapshots.messages.size) continue
-            val mine = vectors.getOrPut(i) { vector(snapshots, suggestion.message.index, field) } ?: continue
+            val mine = vectorOf(i) ?: continue
             var best: Reference? = null
             var bestR = 0f
             var bestLag = 0
@@ -658,6 +724,8 @@ object AutoDecode {
                 // its own message, or that id on another bus: a field that repeats a signal of the same frame says nothing new;
                 // a single bit can't stand for a signal of several bits
                 if (reference.message.id == suggestion.message.id || (field.size == 1 && reference.signal.size > 1)) continue
+                // too far apart to reach a match: it could only ever be a best below [MATCH], which is dropped
+                if (unlikely(mine, reference.vector, worth)) continue
                 var r = dot(mine.values, reference.vector.values)
                 var lag = 0
                 if (abs(r) >= 0.6) for (s in -lags..lags) { val shifted = shifted(mine.values, reference.vector.values, s); if (abs(shifted) > abs(r)) { r = shifted; lag = s } }
@@ -709,10 +777,13 @@ object AutoDecode {
         val open = suggestions.indices.filter { suggestions[it].confidence < 0.5 && suggestions[it].signal.size >= 4 && suggestions[it].signal.muxValue < 0 }
         val group = IntArray(suggestions.size) { it }
         fun root(i: Int): Int { var r = i; while (group[r] != r) r = group[r]; return r }
-        for ((x, a) in open.withIndex()) {
-            val va = vectors.getOrPut(a) { vector(snapshots, suggestions[a].message.index, suggestions[a].signal) } ?: continue
-            for (b in open.drop(x + 1)) {
-                val vb = vectors.getOrPut(b) { vector(snapshots, suggestions[b].message.index, suggestions[b].signal) } ?: continue
+        for (x in open.indices) {
+            val a = open[x]
+            val va = vectorOf(a) ?: continue
+            for (y in x + 1 until open.size) {
+                val b = open[y]
+                val vb = vectorOf(b) ?: continue
+                if (unlikely(va, vb, MATCH.toFloat())) continue
                 val r = dot(va.values, vb.values)
                 if (abs(r) >= MATCH && dot(va.changes, vb.changes) * Math.signum(r) >= MATCH_CHANGES) group[root(b)] = root(a)
             }
@@ -772,6 +843,33 @@ object AutoDecode {
     /** The last word of a marker note that says which half of an action it was. */
     private val HALF = Regex("\\s+(on|off|in|out|open|opened|close|closed|up|down|start|stop|pressed|released|lock|locked|unlock|unlocked)$", RegexOption.IGNORE_CASE)
 
+    /**
+     * Flips of each bit of frames [p] of message [m], in all of them ([total]) and in each window [starts]`[w]`..+[span]
+     * ([windows]; a frame in overlapping windows counts in each), as [FrameStore.windowFlips] counts them for the bits
+     * within the payload. Nothing is set for a message without flips.
+     */
+    private fun windowFlips(p: FrameStore.Payloads, starts: IntArray, span: Int, m: Int, total: Array<IntArray?>, windows: Array<Array<IntArray?>?>) {
+        val length = p.length
+        for (k in 1 until p.size) {
+            val t = p.times[k]
+            var w = java.util.Arrays.binarySearch(starts, t).let { if (it < 0) -it - 2 else it }
+            if (w >= 0 && t > starts[w] + span) w = -1
+            for (byte in 0 until length) {
+                var changed = (p.data[k * length + byte].toInt() xor p.data[(k - 1) * length + byte].toInt()) and 0xFF
+                while (changed != 0) {
+                    val bit = byte * 8 + Integer.numberOfTrailingZeros(changed)
+                    (total[m] ?: IntArray(length * 8).also { total[m] = it })[bit]++
+                    var j = w
+                    while (j >= 0 && t <= starts[j] + span) {
+                        (windows[m] ?: arrayOfNulls<IntArray>(starts.size).also { windows[m] = it }).let { it[j] ?: IntArray(length * 8).also { counts -> it[j] = counts } }[bit]++
+                        j--
+                    }
+                    changed = changed and (changed - 1)
+                }
+            }
+        }
+    }
+
     /** Bits that flipped in every one of windows [mine] (indexes into [windows]) and at no other time. */
     private fun changedOnlyAt(store: FrameStore, known: (FrameStore.Message) -> DbcMessage?, total: Array<IntArray?>, windows: Array<Array<IntArray?>?>, mine: List<Int>, note: String, out: MutableList<Suggestion>) {
         val name = "EVT_" + note.uppercase().replace(Regex("[^A-Z0-9]+"), "_").trim('_').take(24).ifEmpty { "MARKER" }
@@ -783,11 +881,13 @@ object AutoDecode {
             known(message)?.signals?.forEach { signal -> for (bit in signal.bits) if (bit in taken.indices) taken[bit] = true }
             // flipped in each of its windows, and all of its flips are in them
             fun only(bit: Int) = !taken[bit] && mine.all { (inWindows[it]?.get(bit) ?: 0) > 0 } && flips[bit] == mine.sumOf { inWindows[it]?.get(bit) ?: 0 }
+            // the payload's bits: as long as the frames counted, or the message now when that is shorter (a live store)
+            val bits = minOf(message.data.size * 8, flips.size)
             var bit = 0
-            while (bit < message.data.size * 8) {
+            while (bit < bits) {
                 if (!only(bit)) { bit++; continue }
                 val start = bit
-                while (bit + 1 < message.data.size * 8 && only(bit + 1)) bit++
+                while (bit + 1 < bits && only(bit + 1)) bit++
                 bit++
                 // takes its bits out of the plain guesses; what a guess has below or above them stays a field
                 val overlapped = out.filter { it.message === message && it.confidence < 0.5 && it.signal.bits.any { b -> b in start until bit } }

@@ -52,9 +52,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.runtime.produceState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -249,10 +246,8 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
     // events: fields that changed together at one moment, by their number, to look at and name as one
     val events = all.filter { it.at != null }.groupBy { EVENT.find(it.signal.name)?.groupValues?.get(1)?.toInt() ?: 0 }.filterKeys { it > 0 }.toSortedMap()
     // what each event most likely was: the rarest named signal that changed with it (bus 8's gear, doors, belt…)
-    val hints by produceState(emptyMap<Int, String?>(), events.keys.toList(), events.values.map { it[0].at }) {
-        val numbers = events.keys.toList()
-        value = withContext(Dispatchers.Default) { numbers.zip(model.namedAt(numbers.map { events[it]!![0].at!! }.toIntArray())).toMap() }
-    }
+    // worked out once per decode, by the model
+    val hints = model.eventHints
     var naming by remember { mutableStateOf<Int?>(null) }
     var keying by remember { mutableStateOf(false) }
     if (keying) ClaudeKeyDialog(model, "Name the events with Claude", "Claude is sent what changed at each event (its fields and the named signals around it), not the log.",
