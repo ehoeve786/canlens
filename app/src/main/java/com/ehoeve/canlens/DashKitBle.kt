@@ -131,13 +131,18 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
         }
     }
 
-    private fun queue(step: () -> Boolean) {
-        synchronized(waiting) { if (waiting.size >= MAX_WAITING) return; waiting.addLast(step) }
+    /** [first]: ahead of everything waiting, also when the queue is full (the keepalive must not be dropped): the newest waiting step goes then. */
+    private fun queue(first: Boolean = false, step: () -> Boolean) {
+        synchronized(waiting) {
+            if (first) { waiting.addFirst(step); if (waiting.size > MAX_WAITING) waiting.removeLast() }
+            else if (waiting.size >= MAX_WAITING) return
+            else waiting.addLast(step)
+        }
         next()
     }
 
     @Suppress("DEPRECATION")
-    private fun write(characteristic: BluetoothGattCharacteristic?, bytes: ByteArray, withResponse: Boolean) = queue {
+    private fun write(characteristic: BluetoothGattCharacteristic?, bytes: ByteArray, withResponse: Boolean, first: Boolean = false) = queue(first) {
         val g = gatt
         if (g == null || characteristic == null) false
         else {
@@ -159,8 +164,10 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
     /** Once a second while connected: keeps the firmware armed, reads its status, and now and then says the app is alive. */
     fun everySecond() {
         if (!connected) return
-        if (armed) send(DashKitLine.ARM)
-        queue { val g = gatt; val c = transmit; (g != null && c != null && g.readCharacteristic(c)).also { if (!it) lastRead = "the read couldn't start" } }
+        // the status read (bus health, which sending depends on), and ahead of it the keepalive, go before the frames
+        // still waiting, and without dropping them: a replay keeps every frame
+        queue(first = true) { val g = gatt; val c = transmit; (g != null && c != null && g.readCharacteristic(c)).also { if (!it) lastRead = "the read couldn't start" } }
+        if (armed) write(transmit, DashKitLine.ARM.removeSuffix("\n").toByteArray(Charsets.UTF_8), true, first = true)
         if (seconds++ % PING_EVERY == 0) write(control, byteArrayOf(PING, 0), true)
     }
 

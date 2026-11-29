@@ -76,64 +76,8 @@ class TxState(context: Context, private val store: FrameStore, private val scope
 
     private fun dropBle() { bleClock?.cancel(); bleClock = null; ble.close() }
 
-    /** What Bluetooth last read of the DashKit's Wi-Fi (on, address), for the live sheet. */
-    val bleStatus: DashKitStatus get() = ble.status
     /** The GATT status of the last write the DashKit refused over Bluetooth, 0 if none. */
     val bleRefusal: Int get() = ble.lastRefusal
-
-    /**
-     * Sends the DashKit its Wi-Fi network and switches its Wi-Fi on, or only switches it off ([ssid] null), over
-     * Bluetooth: connecting first if needed. The firmware keeps them.
-     */
-    fun setUpWifi(ssid: String?, password: String) = scope.launch {
-        // a link opened for this alone goes when done: the DashKit restores the phone's CAN stream subscription
-        // (DashPilot's, on the same pairing) to any link from it, and that stream takes the radio from the Wi-Fi one
-        val opened = !ble.connected
-        try { wifiSetUp(ssid, password) } finally { if (opened && !ble.armed) dropBle() }
-    }
-
-    private suspend fun wifiSetUp(ssid: String?, password: String) {
-        if (!ble.connected) connectBle()
-        for (wait in 0 until 30) { if (ble.connected) break; delay(500) }
-        if (!ble.connected) return
-        if (ssid == null) {
-            ble.send("W,0")
-            bleState = "Asked the DashKit to switch its Wi-Fi off"
-            // its status is read once a second: confirm from it, for up to 10 s
-            for (second in 0 until 10) {
-                delay(1000)
-                val status = ble.status
-                if (status.wifiSeen && !status.wifiOn) {
-                    bleState = "The DashKit's Wi-Fi is off" + (if (status.heapKb >= 0) " · ${status.heapKb} KB free" else "") + (if (status.build.isNotEmpty()) " · firmware built ${status.build}" else "")
-                    return
-                }
-            }
-            bleState = if (ble.connected) "The DashKit didn't confirm its Wi-Fi is off" else "The Bluetooth link to the DashKit ended"
-            return
-        }
-        // an empty password field keeps the one the DashKit has (the app doesn't keep it): a resend doesn't wipe it
-        ble.send("WS,$ssid"); if (password.isNotEmpty()) ble.send("WP,$password"); ble.send("WK,${live.wifiKey()}"); ble.send("W,1")
-        bleState = "Sent to the DashKit; waiting for it to join $ssid"
-        // the status is read once a second: say what it reports, for a minute or until it is on the network
-        for (second in 0 until 60) {
-            delay(1000)
-            val status = ble.status
-            bleState = when {
-                !ble.connected -> "The Bluetooth link to the DashKit ended"
-                !status.wifiSeen -> "The DashKit's status says nothing of Wi-Fi: it isn't running the wifi-stream firmware. It sent: " +
-                    (ble.lastRead?.replace('\n', ' ') ?: "no status yet") + if (ble.lastRefusal != 0) " · a write was refused (${ble.lastRefusal})" else ""
-                status.wifiReason != 0 -> "The DashKit can't join $ssid: " + DashKitStatus.wifiProblem(status.wifiReason) + when {
-                    status.scanSeen < 0 -> ""
-                    status.scanAuth < 0 -> ". Its scan saw ${status.scanSeen} networks, $ssid not among them"
-                    else -> ". Its scan saw $ssid on channel ${status.scanChannel} at ${status.scanRssi} dBm (security ${status.scanAuth})"
-                }
-                !status.wifiOn -> "The DashKit has its Wi-Fi off: it didn't take the settings"
-                status.wifiAddress.isNotEmpty() && status.wifiAddress != "0.0.0.0" -> "The DashKit is on $ssid at ${status.wifiAddress}"
-                else -> "The DashKit is joining $ssid"
-            } + (if (status.heapKb >= 0) " · ${status.heapKb} KB free" else "") + (if (status.build.isNotEmpty()) " · firmware built ${status.build}" else "")
-            if (status.wifiAddress.isNotEmpty() && status.wifiAddress != "0.0.0.0") break
-        }
-    }
 
     /** What is being sent over time, for the button that stops it; null when nothing is. */
     var running by mutableStateOf<String?>(null); private set

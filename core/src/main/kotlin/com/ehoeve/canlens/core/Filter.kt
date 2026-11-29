@@ -109,7 +109,8 @@ class Filter private constructor(private val parts: Array<Node>, /** The text of
                     Node { _, _, data, start, length, _ -> byte < length && check.test((data[start + byte].toInt() and keep).toDouble()) }
                 }
                 name == "bus" -> check(operator, value, String::toDoubleOrNull).let { check -> Node { message, _, _, _, _, _ -> check.test(message.bus.toDouble()) } }
-                name == "id" -> check(operator, value, ::hex).let { check -> Node { message, _, _, _, _, _ -> check.test(message.id.toDouble()) } }
+                // the id on the wire: a short extended id (0x123) is id=123, not its stored 0x20000123
+                name == "id" -> check(operator, value, ::hex).let { check -> Node { message, _, _, _, _, _ -> check.test(CanId.raw(message.id).toDouble()) } }
                 name == "len" -> check(operator, value, String::toDoubleOrNull).let { check -> Node { _, _, _, _, length, _ -> check.test(length.toDouble()) } }
                 name == "t" -> check(operator, value, String::toDoubleOrNull).let { check -> Node { _, time, _, _, _, _ -> check.test(time / FrameStore.TICKS_PER_SECOND) } }
                 else -> signal(field, operator, value)

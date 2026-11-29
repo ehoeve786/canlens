@@ -25,6 +25,7 @@ import com.ehoeve.canlens.core.FrameSink
 import com.ehoeve.canlens.core.FrameStore
 import com.ehoeve.canlens.core.LogReader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -77,7 +78,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var otherName by mutableStateOf(""); private set
 
     private fun liveStarted() {
-        dbc.dashKitLayout = live.source == LiveSource.DASHKIT || live.source == LiveSource.DASHKIT_WIFI
+        dbc.dashKitLayout = live.source == LiveSource.DASHKIT
         logs = emptyList(); mergedLogs = emptyList(); nextPart = null; session.part = null
         reset(0, true, ChartView(0f, LIVE_WINDOW_SECONDS))
     }
@@ -87,8 +88,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         plot.view = view
         signals.reset()
         claudeFits = emptyList()
+        // what Claude was asked about, and said, was of the data before: a late answer must not name this data's fields
+        claudeJob?.cancel(); claudeJob = null; asking = false
+        asked.clear(); claudeNames = emptyMap(); claudeStatus = ""
         clearCompare()
     }
+
+    /** Keeps a session's merges whose log isn't open (its main log didn't load): saved with it, tried again next time. */
+    fun keepMerges(merges: List<List<Uri>>) { mergedLogs = mergedLogs + merges }
 
     /** [then] runs once the logs are loaded and every part was reset for them. */
     fun openLogs(uris: List<Uri>, from: Long? = null, skip: Int = 0, then: () -> Unit = {}) {
@@ -371,7 +378,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (key.isEmpty() || events.isEmpty() || asking) return
         asking = true
         claudeStatus = "Asking Claude…"
-        viewModelScope.launch {
+        claudeJob = viewModelScope.launch {
             claudeStatus = runCatching {
                 val report = withContext(Dispatchers.Default) { eventReport(events) }
                 val answers = withContext(Dispatchers.IO) { Claude.ask(key, report) }
@@ -399,6 +406,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 }
                 "Claude named $named fields of ${events.size} events: check them on a plot before you add them"
             }.getOrElse {
+                // stopped because other data was opened: [reset] cleared everything this was about
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 // not answered: the next decode asks about them again
                 asked -= events.values.map { fields -> fields.joinToString { f -> signals.key(f) } }
                 "Claude: ${it.message ?: it.javaClass.simpleName}"
@@ -409,6 +418,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** A request to Claude about events is under way: the next decode's events wait for its answer. */
     private var asking = false
+    private var claudeJob: Job? = null
 
     /** Claude's fields for bits of a message no DBC field covers, from [fillBits]: listed to tick, in a DBC only by [addFits]. */
     var claudeFits by mutableStateOf<List<Suggestion>>(emptyList()); private set

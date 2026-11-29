@@ -128,7 +128,9 @@ object LogReader {
         val id = line.substring(space + 1, hash).toLongOrNull(16)?.takeIf { it <= 0x1FFFFFFF } ?: return true
         var p = hash + 1
         if (p < line.length && line[p] == '#') p += 2
-        val length = hex(line, p, line.length, buffer)
+        // the data ends at a space: `candump -l -x` writes the direction after it (` R`, ` T`)
+        val end = line.indexOf(' ', p).let { if (it < 0) line.length else it }
+        val length = hex(line, p, end, buffer)
         if (time < 0 || length < 0) return true
         return sink.frame(time, bus, CanId.of(id, hash - space - 1 > 3), buffer, 0, length)
     }
@@ -181,7 +183,8 @@ object LogReader {
             }
             val frameBus = c.getOrNull(bus)?.trim()?.toIntOrNull() ?: 0
             if (milliseconds >= 0 && frameBus and 0x10 != 0) return true
-            val frameId = c[id].removePrefix("0x").removePrefix("0X").toLongOrNull(16)?.takeIf { it <= 0x1FFFFFFF } ?: return true
+            val idText = c[id].removePrefix("0x").removePrefix("0X")
+            val frameId = idText.toLongOrNull(16)?.takeIf { it <= 0x1FFFFFFF } ?: return true
             val n = if (data >= 0) {
                 val text = c[data].trim().removePrefix("0x").removePrefix("0X")
                 hex(text, 0, text.length, buffer)
@@ -192,7 +195,8 @@ object LogReader {
                 if (ok) count else -1
             }
             if (micros < 0 || n < 0) return true
-            val isExtended = c.getOrNull(extended)?.lowercase().let { it == "true" || it == "1" }
+            // without an Extended column, an id written in all 8 digits is one (as [Export] writes them, and candump does)
+            val isExtended = if (extended >= 0) c.getOrNull(extended)?.lowercase().let { it == "true" || it == "1" } else idText.length == 8
             return sink.frame(micros, frameBus, CanId.of(frameId, isExtended), buffer, 0, n)
         }
     }

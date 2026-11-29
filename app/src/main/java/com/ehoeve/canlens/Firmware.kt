@@ -26,13 +26,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
-/** The DashKit's own view over Wi-Fi or USB: its metrics, the transmit counts and the firmware log, refreshed twice a second. */
+/** The DashKit's own view over USB, or through the comma it is plugged into: its metrics, the transmit counts and the firmware log, refreshed twice a second. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FirmwareSheet(model: AppModel, onClose: () -> Unit) {
     val tick by produceState(0) { while (true) { delay(500); value++ } }
-    val wifi = model.live.dashKitWifi != null
-    val status = model.live.dashKitWifi?.status ?: model.live.dashKit?.status ?: model.live.commaDashKit
+    val status = model.live.dashKit?.status ?: model.live.commaDashKit
     val lines = remember(tick, status?.logLines) { status?.log().orEmpty() }
     val clipboard = LocalClipboardManager.current
     val list = rememberLazyListState()
@@ -45,10 +44,9 @@ fun FirmwareSheet(model: AppModel, onClose: () -> Unit) {
             Text(
                 if (status == null) "Not connected"
                 else if (m == null) "Waiting for the first metrics"
-                else "CPU ${m[0]}% · ${m[1]}%   " + (if (wifi) "Wi-Fi ${m[11]} dBm   " else "") + "free ${m[12]} KB\n" +
+                else "CPU ${m[0]}% · ${m[1]}%   free ${m[12]} KB\n" +
                     "Bus 0: ${m[2]}% load, ${m[4]} fps   Bus 1: ${m[3]}% load, ${m[5]} fps\n" +
-                    "FIFO overflows ${m[6]} · ${m[7]}   dropped: queue ${m[8]}, USB ${m[9]}, Wi-Fi ${m[10]}\n" +
-                    (if (wifi) "Datagrams lost on the way ${status.datagramsLost} of ${status.datagrams + status.datagramsLost}\n" else "") +
+                    "FIFO overflows ${m[6]} · ${m[7]}   dropped: queue ${m[8]}, USB ${m[9]}\n" +
                     "Transmit: sent ${status.sent}, refused ${status.refused}, no safe moment ${status.expired}" +
                     status.buses.withIndex().joinToString("") { (bus, health) -> if (health == null) "" else "\nBus $bus errors: transmit ${health.transmitErrors}, receive ${health.receiveErrors}" },
                 fontFamily = MONO, fontSize = 12.sp, lineHeight = 16.sp,

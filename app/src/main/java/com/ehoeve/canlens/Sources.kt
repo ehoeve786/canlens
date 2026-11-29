@@ -35,11 +35,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.Writer
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetSocketAddress
-import java.net.Socket
-import kotlin.concurrent.thread
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -48,8 +43,9 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import java.nio.charset.Charset
 
+/** The name a document shows; its URI's last part when the provider won't say (access lost, provider gone): the read that follows says why. */
 fun Context.displayName(uri: Uri): String =
-    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    runCatching { contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull()
         ?: uri.lastPathSegment ?: "file"
 
 /** The ending of the file [writeWhole] writes first; one left by a kill mid-write is not a file of the app's. */
@@ -274,7 +270,7 @@ class DashKitUsb(private val context: Context) : TxLink, Closeable {
                     if (c != '\n') { if (line.length < 200) line.append(c); continue }
                     val text = line.trimEnd('\r').toString()
                     line.setLength(0)
-                    if (text.startsWith("O,")) return if (sent == 0 && "stopped" in text) "$text (this firmware can't install over USB yet: install it over Wi-Fi once)" else text
+                    if (text.startsWith("O,")) return if (sent == 0 && "stopped" in text) "$text (this firmware can't install over USB yet: install a newer one with DashPilot once)" else text
                     if (text != "K" || sent >= image.size) continue
                     val count = minOf(USB_CHUNK, image.size - sent)
                     write(image, sent, count)
@@ -284,7 +280,7 @@ class DashKitUsb(private val context: Context) : TxLink, Closeable {
                     if (percent >= told + 10) { told = percent.toInt(); progress(told) }
                 }
             }
-            throw IOException(if (sent == 0) "no answer: this DashKit's firmware can't install over USB yet: install it over Wi-Fi once" else "the DashKit stopped answering")
+            throw IOException(if (sent == 0) "no answer: this DashKit's firmware can't install over USB yet: install a newer one with DashPilot once" else "the DashKit stopped answering")
         } finally {
             connection.close()
         }
@@ -359,73 +355,5 @@ class DashKitUsb(private val context: Context) : TxLink, Closeable {
         /** Transmit lines waiting for the USB port; more are dropped (the sender is told by the firmware's counts). */
         const val MAX_WAITING = 64
         private const val ACTION_PERMISSION = "com.ehoeve.canlens.USB_PERMISSION"
-    }
-}
-
-/**
- * The DashKit's Wi-Fi link (wifi_link.h in the firmware): every frame of both buses like USB, plus the firmware log and
- * its metrics, over the phone's hotspot. It doesn't transmit: that stays on USB and Bluetooth.
- */
-class DashKitWifi(private val host: String) : Closeable {
-    private val socket = Socket()
-    /** The frames come here as UDP datagrams (wifi_link.h): TCP would wait for acknowledgements the DashKit's Wi-Fi sleeps through. */
-    private val datagrams = DatagramSocket(0).apply { receiveBufferSize = 1 shl 20 }
-    val status = DashKitStatus()
-
-    /** Reads frames into [sink] until [close], the sink returns false, or the connection ends (IOException). */
-    fun run(sink: FrameSink) {
-        socket.connect(InetSocketAddress(host, PORT), 5000)
-        socket.soTimeout = 5000  // metrics come every second: silence this long is a lost link
-        val output = socket.getOutputStream()
-        val request = ("U,${datagrams.localPort}\n" + DashKitLine.STREAM_ALL).toByteArray()
-        thread(isDaemon = true) {
-            try { while (!socket.isClosed) { output.write(request); Thread.sleep(1000) } } catch (e: Exception) { }
-        }
-        val clock = Clock()
-        val busClock = DeviceClock()
-        val payload = ByteArray(64)
-        thread(isDaemon = true) { receiveDatagrams(sink, clock) }
-        val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
-        // read by hand, not by readLine: a link that never sends a newline can't grow a line without end
-        val line = StringBuilder(64)
-        while (true) {
-            val c = input.read()
-            if (c < 0) break
-            if (c == '\n'.code) {
-                val text = line.toString()
-                line.setLength(0)
-                if (text.startsWith("A,") || text.startsWith("E,")) { if (!DashKitLine.parse(text, clock.micros(), payload, sink, busClock)) throw IOException("stopped") } else status.read(text)
-            } else if (c != '\r'.code && line.length < MAX_LINE) line.append(c.toChar())
-        }
-    }
-
-    /** The packed frame datagrams ([DashKitLine.parsePacked]), from the DashKit's address only; a skipped sequence is a lost datagram. */
-    private fun receiveDatagrams(sink: FrameSink, clock: Clock) {
-        val buffer = ByteArray(2048)
-        val packet = DatagramPacket(buffer, buffer.size)
-        val busClock = DeviceClock()
-        var expected = -1L
-        try {
-            while (!datagrams.isClosed) {
-                packet.length = buffer.size
-                datagrams.receive(packet)
-                if (packet.address != socket.inetAddress) continue
-                val sequence = DashKitLine.parsePacked(buffer, packet.length, clock.micros(), sink, busClock)
-                if (sequence == -2L) { close(); return }
-                if (sequence < 0) continue
-                if (expected >= 0 && sequence > expected) status.datagramsLost += sequence - expected
-                expected = sequence + 1
-                status.datagrams++
-            }
-        } catch (e: IOException) {
-            close()   // the TCP side sees it and the stream reconnects
-        }
-    }
-
-    override fun close() { socket.close(); datagrams.close() }
-
-    companion object {
-        const val PORT = 62402
-        private const val MAX_LINE = 1024
     }
 }

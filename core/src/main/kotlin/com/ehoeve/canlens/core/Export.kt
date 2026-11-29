@@ -34,7 +34,11 @@ object Export {
             notesUpTo(time)
             line.setLength(0)
             if (csv) {
-                line.appendSeconds(time * FrameStore.MICROS_PER_TICK).append(",0x").append(Integer.toHexString(CanId.raw(message.id))).append(',').append(message.bus).append(",0x")
+                // an extended id in all 8 digits, so a short one (0x00000123) is read back as extended, not as standard 0x123
+                val raw = Integer.toHexString(CanId.raw(message.id))
+                line.appendSeconds(time * FrameStore.MICROS_PER_TICK).append(",0x")
+                if (CanId.isExtended(message.id)) repeat(8 - raw.length) { line.append('0') }
+                line.append(raw).append(',').append(message.bus).append(",0x")
                 for (i in start until chunk.end[index]) line.append(HEX[chunk.blob[i].toInt() shr 4 and 15]).append(HEX[chunk.blob[i].toInt() and 15])
                 line.append('\n')
             } else {

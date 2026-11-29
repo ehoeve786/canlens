@@ -64,7 +64,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -89,7 +88,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ehoeve.canlens.core.Dbc
@@ -334,8 +332,6 @@ private fun LiveSheet(model: AppModel, onClose: () -> Unit) {
         } else startAndAsk(start)
     }
     var address by remember { mutableStateOf(model.live.commaAddress) }
-    val preferences = remember { context.getSharedPreferences("canlens", Context.MODE_PRIVATE) }
-    var ssid by remember { mutableStateOf(preferences.getString("wifiSsid", "").orEmpty()) }
     // the sources fit one screen, a tap each; a source's setup and firmware are a page of their own (its gear)
     var page by remember { mutableStateOf(LivePage.SOURCES) }
     BackHandler(page != LivePage.SOURCES) { page = LivePage.SOURCES }
@@ -373,8 +369,6 @@ private fun LiveSheet(model: AppModel, onClose: () -> Unit) {
                     if (model.live.phoneSensors) gpsNote?.let { Hint(it) }
                     SourceRow("comma over Wi-Fi", address.trim().ifEmpty { "Found on this phone's Wi-Fi or hotspot" }, { go { model.live.startComma(address) } }) { page = LivePage.COMMA }
                     SourceRow("DashKit over USB", "Its USB-C port plugged into this phone", { go { model.live.startDashKit() } }) { page = LivePage.DASHKIT }
-                    SourceRow("DashKit over Wi-Fi", "Both buses over this phone's hotspot" + ssid.trim().let { if (it.isEmpty()) "" else " ($it)" },
-                        { go { model.live.startDashKitWifi() } }) { page = LivePage.DASHKIT }
                 }
                 LivePage.COMMA -> {
                     OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("IP address") },
@@ -384,35 +378,12 @@ private fun LiveSheet(model: AppModel, onClose: () -> Unit) {
                 }
                 LivePage.DASHKIT -> {
                     SectionTitle("Over USB")
-                    val usbFirmware = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) { model.live.flash(it, usb = true); onClose() } }
+                    val usbFirmware = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) { model.live.flash(it); onClose() } }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { model.live.restartDashKit(); onClose() }, modifier = Modifier.weight(1f)) { Text("Restart") }
                         OutlinedButton(onClick = { usbFirmware.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) { Text("Install firmware") }
                     }
                     Hint("Restart works whatever its firmware is doing; it keeps its settings.")
-                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                    SectionTitle("Over Wi-Fi")
-                    Hint("Set up once over Bluetooth: the DashKit keeps the network until switched off.")
-                    var password by remember { mutableStateOf("") }
-                    var wifiAsk by remember { mutableStateOf<String?>(null) }
-                    val bluetooth = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) model.tx.setUpWifi(wifiAsk, password) }
-                    val setUp = { name: String? ->
-                        if (name != null) preferences.edit().putString("wifiSsid", name).apply()
-                        wifiAsk = name
-                        if (Build.VERSION.SDK_INT >= 31 && context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                        else model.tx.setUpWifi(name, password)
-                    }
-                    OutlinedTextField(ssid, { ssid = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Hotspot name") })
-                    OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Hotspot password") }, supportingText = { Text("Leave empty to keep the one the DashKit has") },
-                        visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = wifiSettingsValid(ssid.trim(), password), onClick = { setUp(ssid.trim()) }, modifier = Modifier.weight(1f)) { Text("Send over Bluetooth") }
-                        OutlinedButton(onClick = { setUp(null) }, modifier = Modifier.weight(1f)) { Text("Switch its Wi-Fi off") }
-                    }
-                    if (model.tx.bleState.isNotEmpty()) Hint(model.tx.bleState)
-                    val firmware = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) { model.live.flash(it, usb = false); onClose() } }
-                    OutlinedButton(onClick = { firmware.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Install firmware over Wi-Fi") }
-                    Hint("Needs the key this app sent with the Wi-Fi settings.")
                 }
             }
         }
@@ -495,7 +466,7 @@ fun TimeBar(model: AppModel, modifier: Modifier = Modifier) {
                     else AssistChip(onClick = { showGuided = true }, label = { Text("Guided test") })
                     // a number on the car's screen, read by the camera as the stream comes in
                     AssistChip(onClick = { showCamera = true }, label = { Text("Read the screen") })
-                    if (model.live.source == LiveSource.DASHKIT_WIFI || model.live.source == LiveSource.DASHKIT) AssistChip(onClick = { showFirmware = true }, label = { Text("Firmware") })
+                    if (model.live.source == LiveSource.DASHKIT) AssistChip(onClick = { showFirmware = true }, label = { Text("Firmware") })
                     if (model.live.source == LiveSource.COMMA) {
                         AssistChip(onClick = { showComma = true }, label = { Text("comma") })
                         if (model.live.commaDashKit?.build?.isNotEmpty() == true) AssistChip(onClick = { showFirmware = true }, label = { Text("DashKit") })
@@ -505,14 +476,4 @@ fun TimeBar(model: AppModel, modifier: Modifier = Modifier) {
             Slider(cursor, { model.trace.cursor = ticks(it); model.trace.followLive = false }, valueRange = first..last)
         }
     }
-}
-
-/**
- * Whether the DashKit can take this network: a name of 1 to 32 bytes and a password of 8 to 63 (or none), as the
- * ESP32 counts them (UTF-8), and no control characters, which would end the firmware's line or its string.
- */
-fun wifiSettingsValid(ssid: String, password: String): Boolean {
-    val name = ssid.toByteArray(Charsets.UTF_8).size
-    val key = password.toByteArray(Charsets.UTF_8).size
-    return name in 1..32 && (key == 0 || key in 8..63) && (ssid + password).none { it.isISOControl() }
 }
