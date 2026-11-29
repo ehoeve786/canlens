@@ -146,8 +146,13 @@ class DbcState(
 
     fun remove(index: Int) {
         val old = files.removeAt(index)
-        File(folder, old.dbc.name).delete()
-        preferences.edit().remove("bus:" + old.dbc.name).remove("busDashKit:" + old.dbc.name).remove("uri:" + old.dbc.name).remove("seen:" + old.dbc.name).apply()
+        val name = old.dbc.name
+        preferences.edit().remove("bus:$name").remove("busDashKit:$name").apply()
+        // after the writes still waiting on [io]: one of them would make the file, and its outside copy, again
+        scope.launch(io) {
+            File(folder, name).delete()
+            preferences.edit().remove("uri:$name").remove("seen:$name").apply()
+        }
         // Undo doesn't bring a removed DBC back
         forget(old.dbc.name)
     }
@@ -270,7 +275,9 @@ class DbcState(
         canUndo = history.isNotEmpty()
         for ((name, before) in change.files) {
             val index = files.indexOfFirst { it.dbc.name == name }
-            if (before == null) { if (index >= 0) remove(index) } else write(index, before)
+            // a DBC's bus isn't part of a change (Set bus isn't undone), and the one kept may be another layout's
+            // (comma or DashKit numbering): it stays on the bus it has now
+            if (before == null) { if (index >= 0) remove(index) } else write(index, if (index >= 0) LoadedDbc(before.dbc, files[index].bus) else before)
         }
         change.plots?.let { plots.clear(); plots.addAll(it) }
         report("Undone")

@@ -283,6 +283,11 @@ class CoreTest {
         while (store.frame(1000, 0, 1, data, 0, 8)) accepted++
         assertTrue(store.truncated)
         assertEquals(FrameStore.CAPACITY * store.maxChunks - before, accepted.toLong())
+        // the frame that hits the limit is a new message's: no message is left without frames
+        val full = FrameStore(maxChunks = 1)
+        repeat(FrameStore.CAPACITY) { full.frame(it * 100L, 0, 1, data, 0, 8) }
+        assertFalse(full.frame(FrameStore.CAPACITY * 100L, 0, 2, data, 0, 8))
+        assertEquals(listOf(1), full.messages.map { it.id })
         val live = FrameStore(maxChunks = 2).apply { dropOldest = true }
         for (i in 0 until FrameStore.CAPACITY * 3) live.frame(i * 100L, 0, 1, data, 0, 8)
         assertFalse(live.truncated)
@@ -559,6 +564,19 @@ class CoreTest {
         assertTrue(found.single().evidence.contains("all 4"))
     }
 
+    @Test fun anActionsHalvesCloseTogetherAreStillOneTest() {
+        // the door shut 1.5 s after it opened: the two markers' windows (1 s before to 2 s after) overlap, and the
+        // closing flip lies in both; it is still one flip of the action
+        val store = FrameStore()
+        for (i in 0 until 1000) {
+            val open = i in 200 until 275 || i in 600 until 675
+            store.frame(i * 20_000L, 0, 0x401, byteArrayOf(if (open) 1 else 0), 0, 1)
+        }
+        val markers = listOf(200 * 200 to "door open", 275 * 200 to "door closed", 600 * 200 to "door open", 675 * 200 to "door closed")
+        val found = AutoDecode.run(store, { null }, markers).filter { it.signal.name.startsWith("EVT_") }
+        assertEquals(listOf("EVT_DOOR_0"), found.map { it.signal.name })
+    }
+
     @Test fun decodesAWholeBusAutomatically() {
         val store = FrameStore()
         var noise = 99
@@ -749,6 +767,10 @@ class CoreTest {
         assertEquals(0x8A, status.buses[1]!!.transmitErrors)
         for (name in listOf("EPAS3P_status", "SCCM_leftStalk", "DI_torque", "ESP_brakeTorque", "RCM_inertial1", "IBST_status", "DI_systemStatus")) assertTrue(name, TxGuard.critical(name))
         for (name in listOf("VCLEFT_doorStatus", "UI_gpsVehicleSpeed", "VCRIGHT_hvacStatus", "BMS_hvBusStatus")) assertFalse(name, TxGuard.critical(name))
+        // Model3CAN puts the id before the name; module prefixes still count after it, and "drive" isn't "driver"
+        for (name in listOf("ID118DriveSystemStatus", "ID108DIR_torque", "ID3EDDI_state", "ID118DI_systemStatus", "ID186DIF_torque", "APS_eacMonitor", "ID228EPBrightCommand", "DI_driveState"))
+            assertTrue(name, TxGuard.critical(name))
+        for (name in listOf("ID102VCLEFT_doorStatus", "VCFRONT_driverSeat", "ID3C2VCLEFT_switchStatus", "UI_driverAssistControl", "ID2E1VCFRONT_status")) assertFalse(name, TxGuard.critical(name))
         val gears = Dbc.parse("BO_ 280 DI_systemStatus: 3 XXX\n SG_ DI_gear : 21|3@1+ (1,0) [0|0] \"\" XXX\nVAL_ 280 DI_gear 1 \"DI_GEAR_P\" 4 \"DI_GEAR_D\" ;\n", "g")
         val store = FrameStore()
         assertNull(TxGuard.inPark(store) { gears.messages[it.id] })
@@ -919,11 +941,10 @@ class CoreTest {
         assertEquals(0xFE, store.chunks[0].changed[2].toInt() and 0xFF)
     }
 
-    @Test fun theWifiLinkLogMetricsAndBluetoothStatus() {
+    @Test fun theFirmwareLogAndMetrics() {
         val status = DashKitStatus()
         status.read("G,I (1234) main: DashKit firmware ready ")
         status.read("M,12,40,38,27,1830,1200,0,3,1,0,2,-55,118")
-        status.read("W,1,192.168.43.17")
         status.read("M,1")  // cut short: kept as it was
         status.read("G,I (2000) wifi:")
         status.read("g,state: init -> auth (0xb0) ")
@@ -931,8 +952,6 @@ class CoreTest {
         status.log().dropLast(1).let { assertEquals(listOf("I (1234) main: DashKit firmware ready"), it) }
         assertEquals(3L, status.logLines)
         assertEquals(listOf(12L, 40, 38, 27, 1830, 1200, 0, 3, 1, 0, 2, -55, 118), status.metrics!!.toList())
-        assertTrue(status.wifiOn)
-        assertEquals("192.168.43.17", status.wifiAddress)
     }
 
     @Test fun dashKitFramesKeepTheirBusTimes() {
@@ -1010,6 +1029,56 @@ class CoreTest {
         assertEquals("STD", dbc.messages[0x123]?.name)
         assertTrue(dbc.write().contains("BO_ 2147483939 SHORT_EXT"))
         assertNull(DashKitLine.transmit(0, 0x123 or CanId.EXTENDED, bytes("00")))
+        // a CSV export keeps a short extended id extended, and id=123 finds it as the filter is typed
+        val store = FrameStore()
+        store.frame(0, 0, 0x123 or CanId.EXTENDED, bytes("01"), 0, 1)
+        store.frame(100, 0, 0x123, bytes("02"), 0, 1)
+        val csv = StringBuilder()
+        Export.frames(store, store.RowScan(null).update(), Int.MIN_VALUE, Int.MAX_VALUE, true, csv)
+        assertTrue(csv.toString(), csv.contains(",0x00000123,"))
+        val back = ArrayList<Int>()
+        LogReader.read(csv.toString().byteInputStream(), { _, _, id, _, _, _ -> back += id; true })
+        assertEquals(listOf(0x123 or CanId.EXTENDED, 0x123), back)
+        assertEquals(2, store.RowScan(Filter.compile("id=123", store.messages) { null }).update().size)
+    }
+
+    @Test fun candumpLinesWithTheDirectionAfterTheData() {
+        val frames = ArrayList<Frame>()
+        val sink = FrameSink { t, bus, id, d, o, n -> frames += Frame(t, bus, id, d.copyOfRange(o, o + n)); true }
+        val buffer = ByteArray(64)
+        LogReader.candump("(1700000000.000000) can0 123#DEADBEEF R", buffer, sink)   // candump -l -x
+        LogReader.candump("(1700000000.000100) can1 456#01 T", buffer, sink)
+        assertEquals(listOf(0x123, 0x456), frames.map { it.id })
+        assertArrayEquals(bytes("DEADBEEF"), frames[0].data)
+    }
+
+    @Test fun anEditKeepsWhatTheFileSaysOfAMessage() {
+        val text = "BO_ 291 Foo: 8 ECU1\n" +
+            " SG_ A : 0|8@1+ (1,0) [0|0] \"\" X\n" +
+            " SG_ B : 8|8@1+ (1;0) [0|0] \"\" X\n" +              // an SG_ line it can't read: B's value names must stay
+            " SG_ W : 0|64@1+ (1,0) [0|0] \"\" X\n" +
+            "\n" +
+            "BO_ 292 Bar: 8 ECU2\n" +
+            " SG_ M2 m3M : 8|8@1+ (1,0) [0|0] \"\" X\n" +
+            " SG_ M1 M : 16|8@1+ (1,0) [0|0] \"\" X\n" +
+            "\n" +
+            "CM_ BO_ 291 \"line one\n\nline three\";\n" +
+            "VAL_ 291 A 1 \"one\" ;\n" +
+            "VAL_ 291 B 2 \"two\" ;\n" +
+            "VAL_ 291 W 18446744073709551615 \"invalid\" ;\n" +   // above Long's range: no reason to drop the file
+            "VAL_ 291 Gone 1 \"x\" ;\n"
+        val dbc = Dbc.parse(text, "t.dbc")
+        assertEquals("M1", dbc.messages[292]!!.multiplexor?.name)                            // the top-level one, not the nested selector
+        assertEquals(mapOf(-1L to "invalid"), dbc.messages[291]!!.signals.first { it.name == "W" }.valueNames)
+        val edited = dbc.withSignal(291, "Foo", 8, Signal("C", 16, 8, true, false, 1.0, 0.0, "", -1, false)).write()
+        assertTrue(edited, edited.contains("BO_ 291 Foo: 8 ECU1\n"))
+        assertTrue(edited, edited.contains("VAL_ 291 A 1 \"one\" ;"))
+        assertTrue(edited, edited.contains(" SG_ B : 8|8@1+ (1;0)"))
+        assertTrue(edited, edited.contains("VAL_ 291 B 2 \"two\" ;"))
+        assertTrue(edited, edited.contains("\"line one\n\nline three\";"))
+        val again = Dbc.parse(edited, "t.dbc")
+        assertEquals(edited, again.withSignal(291, "Foo", 8, Signal("C", 16, 8, true, false, 1.0, 0.0, "", -1, false)).write())   // stable over saves
+        assertEquals("M1", Dbc.parse(dbc.withSignal(292, "Bar", 8, Signal("S", 0, 4, true, false, 1.0, 0.0, "", 1, false)).write(), "t").messages[292]!!.multiplexor?.name)
     }
 
     @Test fun wideSignedAndOneBitSignals() {
@@ -1071,49 +1140,9 @@ class CoreTest {
         assertEquals(listOf(0x1FFFFFFF), frames)
     }
 
-    @Test fun packedWifiFramesComeOutWhole() {
-        fun le(v: Long, n: Int) = ByteArray(n) { (v shr (8 * it)).toByte() }
-        val datagram = byteArrayOf('B'.code.toByte()) + le(41, 4) + le(0xFFFFFF00, 4) +
-            byteArrayOf(0x02) + le(0, 2) + le(0x123, 2) + bytes("AABB") +                      // bus 0, std, 2 bytes
-            byteArrayOf((0x80 or 0x40 or 0x01).toByte()) + le(0x200, 2) + le(0x18DAF110, 4) + bytes("CC")  // bus 1, ext, after the wrap
-        val frames = ArrayList<Frame>()
-        val sink = FrameSink { t, bus, id, d, o, n -> frames += Frame(t, bus, id, d.copyOfRange(o, o + n)); true }
-        assertEquals(41L, DashKitLine.parsePacked(datagram, datagram.size, 5_000_000, sink, DeviceClock()))
-        assertEquals(listOf(0 to 0x123, 1 to 0x18DAF110), frames.map { it.bus to it.id })
-        assertEquals(listOf(5_000_000L, 5_000_512L), frames.map { it.time })
-        assertArrayEquals(bytes("CC"), frames[1].data)
-        assertEquals(-1L, DashKitLine.parsePacked(datagram, datagram.size - 1, 0, sink, DeviceClock()))   // cut short
-        assertEquals(-1L, DashKitLine.parsePacked("Q,1\n".toByteArray(), 4, 0, sink, DeviceClock()))
-    }
-
-    @Test fun compactWifiFramesComeOutWhole() {
-        fun le(v: Long, n: Int) = ByteArray(n) { (v shr (8 * it)).toByte() }
-        val datagram = byteArrayOf('C'.code.toByte()) + le(7, 4) + le(0xFFFFFF00, 4) +
-            le(2L shl 11 or 0x123, 2) + byteArrayOf(0) + bytes("AABB") +                                    // bus 0, 2 bytes, at the start
-            le(1L shl 15 or (8L shl 11) or 0x7FF, 2) + byteArrayOf(200.toByte()) + bytes("0102030405060708") + // bus 1, 200 µs later
-            le(15L shl 11, 2) + byteArrayOf(255.toByte()) + le(1000, 2) + byteArrayOf(1) + le(0x18DAF110, 4) + bytes("CC")  // 1000 µs later, extended
-        val frames = ArrayList<Frame>()
-        val sink = FrameSink { t, bus, id, d, o, n -> frames += Frame(t, bus, id, d.copyOfRange(o, o + n)); true }
-        assertEquals(7L, DashKitLine.parsePacked(datagram, datagram.size, 5_000_000, sink, DeviceClock()))
-        assertEquals(listOf(0 to 0x123, 1 to 0x7FF, 0 to 0x18DAF110), frames.map { it.bus to it.id })
-        assertEquals(listOf(5_000_000L, 5_000_200L, 5_001_200L), frames.map { it.time })
-        assertArrayEquals(bytes("0102030405060708"), frames[1].data)
-        assertArrayEquals(bytes("CC"), frames[2].data)
-        for (cut in 10 until datagram.size) assertTrue(DashKitLine.parsePacked(datagram, cut, 0, FrameSink { _, _, _, _, _, _ -> true }, DeviceClock()) <= 7)
-        assertEquals(-1L, DashKitLine.parsePacked(datagram, datagram.size - 1, 0, sink, DeviceClock()))   // cut short
-    }
-
     @Test fun framesTheDashKitSentComeOnBus128Up() {
-        fun le(v: Long, n: Int) = ByteArray(n) { (v shr (8 * it)).toByte() }
-        val datagram = byteArrayOf('C'.code.toByte()) + le(1, 4) + le(100, 4) +
-            le(1L shl 15 or (14L shl 11) or 0x2F3, 2) + byteArrayOf(0, 2) + bytes("8909") +                           // sent on bus 1
-            le(14L shl 11, 2) + byteArrayOf(5, 0x41) + le(0x18DAF110, 4) + bytes("AA")                                // sent, extended
         val frames = ArrayList<Frame>()
         val sink = FrameSink { t, bus, id, d, o, n -> frames += Frame(t, bus, id, d.copyOfRange(o, o + n)); true }
-        assertEquals(1L, DashKitLine.parsePacked(datagram, datagram.size, 0, sink, DeviceClock()))
-        assertEquals(listOf(129 to 0x2F3, 128 to 0x18DAF110), frames.map { it.bus to it.id })
-        assertArrayEquals(bytes("8909"), frames[0].data)
-        frames.clear()
         assertTrue(DashKitLine.parse("E,0,334,bf3f1408ff0152a3", 7, ByteArray(8), sink))
         assertEquals(listOf(128 to 0x334), frames.map { it.bus to it.id })
     }

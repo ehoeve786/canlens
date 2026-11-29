@@ -15,27 +15,11 @@ class DashKitStatus {
     /** Per bus, the latest report; null until one came. Replaced whole, so a reader never sees half a report. */
     @Volatile var buses: List<BusHealth?> = listOf(null, null); private set
 
-    /** The Wi-Fi link's last "M" line, [METRICS] in order; null until one came. */
+    /** The firmware's last "M" line, [METRICS] in order; null until one came. */
     @Volatile var metrics: LongArray? = null
-    /** What Bluetooth last said of the DashKit's Wi-Fi: on, and its address ("0.0.0.0" until it joined). */
     /** When the firmware it runs was built ("V" line), empty until said: tells one build from the next. */
     @Volatile var build = ""
-    @Volatile var wifiOn = false
-    /** Whether a status had the Wi-Fi part at all (firmware without it, or a read cut short, has none). */
-    @Volatile var wifiSeen = false
-    @Volatile var wifiAddress = ""
-    /** Why it isn't on the network: the last Wi-Fi disconnect reason, -1 if Wi-Fi didn't start, 0 none. Free heap in KB, -1 unknown. */
-    @Volatile var wifiReason = 0
-    @Volatile var heapKb = -1
-    /** The DashKit's last Wi-Fi scan: networks it saw (-1 none yet), and ours among them: auth mode (-1 not seen), channel, RSSI. */
-    @Volatile var scanSeen = -1
-    @Volatile var scanAuth = -1
-    @Volatile var scanChannel = 0
-    @Volatile var scanRssi = 0
-    /** Frame datagrams from the Wi-Fi link, and those that never came (gaps in their sequence numbers). */
-    @Volatile var datagrams = 0L
-    @Volatile var datagramsLost = 0L
-    /** The firmware log from the Wi-Fi link, the last [LOG_LINES]; [logLines] counts every line ever added. */
+    /** The firmware log, the last [LOG_LINES]; [logLines] counts every line ever added. */
     private val log = ArrayDeque<String>()
     @Volatile var logLines = 0L; private set
     fun log(): List<String> = synchronized(log) { log.toList() }
@@ -43,7 +27,7 @@ class DashKitStatus {
     /** True when a controller is off the bus or close to it, or hasn't reported yet: no sending then. */
     val unhealthy: Boolean get() = buses.any { it == null || it.inTrouble }
 
-    /** Takes an "H", "D", "M", "G" or "W" line of the firmware; other lines are left alone. */
+    /** Takes an "H", "D", "M", "G" or "V" line of the firmware; other lines are left alone. */
     /** Called with each status line, for a recording of the stream. */
     @Volatile var onLine: ((String) -> Unit)? = null
 
@@ -63,13 +47,6 @@ class DashKitStatus {
         if (line.startsWith("V,")) { build = line.substring(2).trim(); return }
         val fields = line.split(',')
         if (fields[0] == "M" && fields.size > METRICS.size) { metrics = LongArray(METRICS.size) { fields[it + 1].toLongOrNull() ?: 0 }; return }
-        if (fields[0] == "W" && fields.size >= 3) {
-            wifiSeen = true; wifiOn = fields[1] == "1"; wifiAddress = fields[2]
-            wifiReason = fields.getOrNull(3)?.toIntOrNull() ?: 0; heapKb = fields.getOrNull(4)?.toIntOrNull() ?: -1
-            scanSeen = fields.getOrNull(5)?.toIntOrNull() ?: -1; scanAuth = fields.getOrNull(6)?.toIntOrNull() ?: -1
-            scanChannel = fields.getOrNull(7)?.toIntOrNull() ?: 0; scanRssi = fields.getOrNull(8)?.toIntOrNull() ?: 0
-            return
-        }
         if (fields[0] == "H" && fields.size >= 5) {
             armed = fields[1] == "1"
             sent = fields[2].toLongOrNull() ?: sent
@@ -94,24 +71,20 @@ class DashKitStatus {
         const val BUS_OFF = 0x20
         const val LOG_LINES = 3000
 
-        /** The ESP32's Wi-Fi disconnect reasons that a hotspot gives, in words. */
-        fun wifiProblem(reason: Int): String = when (reason) {
-            0 -> ""
-            -1 -> "its Wi-Fi didn't start (out of memory?)"
-            2, 15, 202, 204 -> "the password was refused (reason $reason)"
-            201 -> "it can't see the hotspot: is it on, and on 2.4 GHz? (reason 201)"
-            210, 211 -> "the hotspot's security isn't one it can use (reason $reason)"
-            else -> "the hotspot dropped it (reason $reason)"
-        }
-        /** The fields of an "M" line (wifi_link.h): totals since boot from FIFO overflows on. */
+        /** The fields of an "M" line: totals since boot from FIFO overflows on (the old Wi-Fi fields stay in their places). */
         val METRICS = listOf("cpu0", "cpu1", "load0", "load1", "fps0", "fps1", "fifo0", "fifo1", "queueDrops", "usbDrops", "wifiDrops", "rssi", "heapKb")
     }
 }
 
 /** The rules the app keeps before it asks a DashKit to send; the firmware keeps its own for when to put a frame on the bus. */
 object TxGuard {
+    /**
+     * Module prefixes match at a word's start, also after the id some DBCs put first (Model3CAN's `ID118DriveSystemStatus`,
+     * `ID108DIR_torque`): `^id<hex>` takes back what `[^a-z]` can't tell apart, a hex id ending in a letter (`ID3EDDI_`).
+     * "drive" but not "driver": the driver's door and seat are no drive.
+     */
     private val CRITICAL = Regex(
-        "steer|epas|eac_|sccm|stalk|brake|ibst|esp_|abs_|torque|accel|pedal|^di_|inverter|rcm_|airbag|restraint|park|gear" +
+        "steer|epas|(^|[^a-z]|^id[0-9a-f]+)(eac|di[rf]?_)|sccm|stalk|brake|epb|ibst|esp_|abs_|torque|accel|pedal|drive(?!r)|inverter|rcm_|airbag|restraint|park|gear" +
             "|das_control|acc_control|cruise|lkas|lka|hca|scc|mdps|tcs|gas_command|acc_0",
         RegexOption.IGNORE_CASE,
     )

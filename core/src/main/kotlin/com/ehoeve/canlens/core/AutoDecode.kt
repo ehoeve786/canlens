@@ -186,24 +186,26 @@ object AutoDecode {
         // every marker's window, 1 s before to 2 s after it
         val second = FrameStore.TICKS_PER_SECOND.toInt()
         val starts = markers.map { it.first - second }.distinct().sorted().toIntArray()
+        // repeats of an action, and its two halves ("door open", "door closed"), are one test: the bit must change at every one
+        val actions = markers.groupBy({ it.second.replace(HALF, "").trim().ifEmpty { it.second }.lowercase() }, { it.first }).entries
+            .map { (action, times) -> action to times.map { starts.binarySearch(it - second) }.distinct() }
+        // the actions each window belongs to (two markers at one time may be of two)
+        val actionsOf = Array(starts.size) { w -> actions.indices.filter { w in actions[it].second }.toIntArray() }
         val total = arrayOfNulls<IntArray>(messages.size)
         val windows = arrayOfNulls<Array<IntArray?>>(messages.size)
+        val inActions = arrayOfNulls<Array<IntArray?>>(messages.size)
         for (batch in Analysis.batches(store, messages.groupBy { it.id }.values.toList())) {
             val loaded = Analysis.payloads(store, batch.flatten())
             for (group in batch) {
                 for (message in group) layouts[message.index] = decode(message, group, loaded, known, rare)
-                if (starts.isNotEmpty()) for (message in group) windowFlips(loaded.getValue(message.index), starts, 3 * second, message.index, total, windows)
+                if (starts.isNotEmpty()) for (message in group) windowFlips(loaded.getValue(message.index), starts, 3 * second, message.index, total, windows, actionsOf, actions.size, inActions)
                 for (message in group) loaded.remove(message.index)
             }
         }
         for (found in layouts) if (found != null) result += found
         // markers first: they cut their bits out of the guessed fields, and what is left is then compared
         if (markers.isNotEmpty()) progress("Looking at what changed at ${markers.size} markers")
-        // repeats of an action, and its two halves ("door open", "door closed"), are one test: the bit must change at every one
-        if (markers.isNotEmpty()) {
-            for ((action, times) in markers.groupBy({ it.second.replace(HALF, "").trim().ifEmpty { it.second }.lowercase() }, { it.first }))
-                changedOnlyAt(store, known, total, windows, times.map { starts.binarySearch(it - second) }.distinct(), action, result)
-        }
+        for ((index, action) in actions.withIndex()) changedOnlyAt(store, known, total, windows, inActions, index, action.second, action.first, result)
         progress("Comparing ${result.size} fields with the decoded signals")
         nameAfterKnownSignals(store, known, result)
         events(store, result, rare)
@@ -854,10 +856,15 @@ object AutoDecode {
     /**
      * Flips of each bit of frames [p] of message [m], in all of them ([total]) and in each window [starts]`[w]`..+[span]
      * ([windows]; a frame in overlapping windows counts in each), as [FrameStore.windowFlips] counts them for the bits
-     * within the payload. Nothing is set for a message without flips.
+     * within the payload, and in any window of each action ([inActions], by [actionsOf] each window: once, however many
+     * of the action's windows overlap there). Nothing is set for a message without flips.
      */
-    private fun windowFlips(p: FrameStore.Payloads, starts: IntArray, span: Int, m: Int, total: Array<IntArray?>, windows: Array<Array<IntArray?>?>) {
+    private fun windowFlips(p: FrameStore.Payloads, starts: IntArray, span: Int, m: Int, total: Array<IntArray?>, windows: Array<Array<IntArray?>?>,
+                            actionsOf: Array<IntArray>, actionCount: Int, inActions: Array<Array<IntArray?>?>) {
         val length = p.length
+        // the flip each action last counted, so a flip in two of its windows counts once
+        val countedAt = IntArray(actionCount) { -1 }
+        var flip = 0
         for (k in 1 until p.size) {
             val t = p.times[k]
             var w = java.util.Arrays.binarySearch(starts, t).let { if (it < 0) -it - 2 else it }
@@ -868,8 +875,13 @@ object AutoDecode {
                     val bit = byte * 8 + Integer.numberOfTrailingZeros(changed)
                     (total[m] ?: IntArray(length * 8).also { total[m] = it })[bit]++
                     var j = w
+                    flip++
                     while (j >= 0 && t <= starts[j] + span) {
                         (windows[m] ?: arrayOfNulls<IntArray>(starts.size).also { windows[m] = it }).let { it[j] ?: IntArray(length * 8).also { counts -> it[j] = counts } }[bit]++
+                        for (a in actionsOf[j]) if (countedAt[a] != flip) {
+                            countedAt[a] = flip
+                            (inActions[m] ?: arrayOfNulls<IntArray>(actionCount).also { inActions[m] = it }).let { it[a] ?: IntArray(length * 8).also { counts -> it[a] = counts } }[bit]++
+                        }
                         j--
                     }
                     changed = changed and (changed - 1)
@@ -878,17 +890,19 @@ object AutoDecode {
         }
     }
 
-    /** Bits that flipped in every one of windows [mine] (indexes into [windows]) and at no other time. */
-    private fun changedOnlyAt(store: FrameStore, known: (FrameStore.Message) -> DbcMessage?, total: Array<IntArray?>, windows: Array<Array<IntArray?>?>, mine: List<Int>, note: String, out: MutableList<Suggestion>) {
+    /** Bits that flipped in every one of windows [mine] (indexes into [windows]), those of action [action], and at no other time. */
+    private fun changedOnlyAt(store: FrameStore, known: (FrameStore.Message) -> DbcMessage?, total: Array<IntArray?>, windows: Array<Array<IntArray?>?>,
+                              inActions: Array<Array<IntArray?>?>, action: Int, mine: List<Int>, note: String, out: MutableList<Suggestion>) {
         val name = "EVT_" + note.uppercase().replace(Regex("[^A-Z0-9]+"), "_").trim('_').take(24).ifEmpty { "MARKER" }
         for (m in total.indices) {
             val flips = total[m] ?: continue
             val inWindows = windows[m] ?: continue
+            val inAction = inActions[m]?.get(action) ?: continue
             val message = store.messages[m]
             val taken = BooleanArray(flips.size)
             known(message)?.signals?.forEach { signal -> for (bit in signal.bits) if (bit in taken.indices) taken[bit] = true }
-            // flipped in each of its windows, and all of its flips are in them
-            fun only(bit: Int) = !taken[bit] && mine.all { (inWindows[it]?.get(bit) ?: 0) > 0 } && flips[bit] == mine.sumOf { inWindows[it]?.get(bit) ?: 0 }
+            // flipped in each of its windows, and all of its flips are in them (counted once where two of them overlap)
+            fun only(bit: Int) = !taken[bit] && mine.all { (inWindows[it]?.get(bit) ?: 0) > 0 } && flips[bit] == inAction[bit]
             // the payload's bits: as long as the frames counted, or the message now when that is shorter (a live store)
             val bits = minOf(message.data.size * 8, flips.size)
             var bit = 0

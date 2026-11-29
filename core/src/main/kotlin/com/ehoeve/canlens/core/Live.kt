@@ -79,13 +79,6 @@ object CommaFinder {
         return found
     }
 
-    /** True if [host] takes a connection on [port]: the DashKit's Wi-Fi link has a port of its own, and says nothing until asked. */
-    fun accepts(host: InetAddress, port: Int, timeoutMs: Int = 600): Boolean = try {
-        Socket().use { it.connect(InetSocketAddress(host, port), timeoutMs); true }
-    } catch (e: IOException) {
-        false
-    }
-
     /** The first of [candidates] that passes [test]; all are tried at once, so a /24 takes about a second. Null if none. */
     fun find(candidates: List<InetAddress>, port: Int, test: (InetAddress, Int) -> Boolean = ::publishes): InetAddress? {
         if (candidates.isEmpty()) return null
@@ -205,62 +198,6 @@ object DashKitLine {
     }
 
     private const val HEX = "0123456789abcdef"
-
-    /**
-     * A datagram of packed frames from the DashKit's Wi-Fi link (wifi_link.h, can_manager.c) into [sink]: a tag, its
-     * sequence number, the first frame's bus time, then the frames, all little-endian. 'C' (compact): per frame a u16
-     * (bit 15 bus, bits 11-14 length, 15 for extended or 14 for one the DashKit sent, bits 0-10 the id), the µs since
-     * the frame before (u8, or 255 and a u16), for an extended one its length (u8), for a sent one its length with
-     * bit 6 for extended (u8), for either extended kind the id (u32), then the data. Sent frames go on bus 128 + bus. 'B' (firmware before it): a byte
-     * (bit 7 bus, bit 6 extended, bits 0-3 length), the µs since the first (u16), the id (u16 or u32), the data.
-     * Returns the sequence number, -1 when it isn't such a datagram (or is cut short), -2 when the sink said stop.
-     */
-    fun parsePacked(bytes: ByteArray, length: Int, arrival: Long, sink: FrameSink, clock: DeviceClock): Long {
-        fun u8(at: Int) = bytes[at].toInt() and 0xFF
-        fun u16(at: Int) = u8(at) or (u8(at + 1) shl 8)
-        fun u32(at: Int) = (u16(at).toLong() or (u16(at + 2).toLong() shl 16))
-        val compact = length >= 9 && bytes[0] == 'C'.code.toByte()
-        if (length < 9 || !compact && bytes[0] != 'B'.code.toByte()) return -1
-        val sequence = u32(1)
-        val start = u32(5)
-        var time = start
-        var at = 9
-        while (at < length) {
-            if (compact) {
-                if (at + 3 > length) return -1
-                val head = u16(at)
-                var size = head shr 11 and 0x0F
-                val sent = size == 14
-                var extended = size == 15
-                var next = at + 3
-                var gap = u8(at + 2)
-                if (gap == 255) { if (next + 2 > length) return -1; gap = u16(next); next += 2 }
-                var id = (head and 0x7FF).toLong()
-                if (sent || extended) {
-                    if (next + 1 > length) return -1
-                    size = u8(next) and 0x0F
-                    extended = extended || u8(next) and 0x40 != 0
-                    next++
-                }
-                if (extended) { if (next + 4 > length) return -1; id = u32(next); next += 4 }
-                if (size > 8 || next + size > length) return -1
-                time = (time + gap) and 0xFFFFFFFFL
-                if (!sink.frame(clock.micros(time, arrival), (head shr 15) + if (sent) 128 else 0, CanId.of(id, extended), bytes, next, size)) return -2
-                at = next + size
-            } else {
-                val head = u8(at)
-                val extended = head and 0x40 != 0
-                val size = head and 0x0F
-                val data = at + 3 + (if (extended) 4 else 2)
-                if (size > 8 || data + size > length) return -1
-                val id = if (extended) u32(at + 3) else u16(at + 3).toLong()
-                val device = (start + u16(at + 1)) and 0xFFFFFFFFL
-                if (!sink.frame(clock.micros(device, arrival), head shr 7, CanId.of(id, extended), bytes, data, size)) return -2
-                at = data + size
-            }
-        }
-        return sequence
-    }
 
     /**
      * An "A" line into [sink], or an "E" line (a frame the DashKit sent) on bus 128 + its bus, at the time it came off

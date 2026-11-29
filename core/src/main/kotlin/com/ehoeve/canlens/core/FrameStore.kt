@@ -139,21 +139,20 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             if (before != Int.MIN_VALUE && time - before > GAP_TICKS) gaps = gaps + (bus to (gaps[bus] ?: IntArray(0)) + intArrayOf(before, time))
         }
         val key = bus.toLong() shl 32 or (id.toLong() and 0xFFFFFFFFL)
-        val message = byKey[key] ?: run {
-            val known = held.messages
-            if (known.size >= 65536) return true
-            Message(bus, id, known.size, time).also { byKey[key] = it; held = Held(held.chunks, known + it) }
-        }
+        val seen = byKey[key]
+        if (seen == null && held.messages.size >= 65536) return true
         var chunk = held.chunks.lastOrNull()
         if (chunk == null || chunk.size == CAPACITY || chunk.start(chunk.size) + length > chunk.blob.size) {
             var kept = held.chunks
             if (kept.size >= maxChunks) {
+                // before a new message is made for this frame: a log cut off here leaves no message without frames
                 if (!dropOldest) { truncated = true; return false }
                 kept = kept.copyOfRange(1, kept.size)
             }
             chunk = Chunk()
             held = Held(kept + chunk, held.messages)
         }
+        val message = seen ?: Message(bus, id, held.messages.size, time).also { byKey[key] = it; held = Held(held.chunks, held.messages + it) }
         val index = chunk.size
         val start = chunk.start(index)
         chunk.blob.put(start, data, offset, length)

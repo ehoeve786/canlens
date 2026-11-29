@@ -178,7 +178,11 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         val sizes = json.optJSONArray("mergedSizes")?.let { list -> List(list.length()) { list.getInt(it) } } ?: listOfNotNull(merged.size.takeIf { it > 0 })
         var at = 0
         val merges = sizes.map { size -> merged.subList(at, at + size).also { at += size } }
-        fun merge(index: Int) { if (index == merges.size || model.store.frameCount == 0L) settle() else model.mergeLogs(merges[index], true) { merge(index + 1) } }
+        // with no frames to merge onto (the main log didn't load), the merges stay in the session for the next time
+        fun merge(index: Int) {
+            if (index < merges.size && model.store.frameCount == 0L) model.keepMerges(merges.subList(index, merges.size))
+            if (index == merges.size || model.store.frameCount == 0L) settle() else model.mergeLogs(merges[index], true) { merge(index + 1) }
+        }
         model.openLogs(logs, from, json.optInt("skip")) { merge(0) }
     }
 

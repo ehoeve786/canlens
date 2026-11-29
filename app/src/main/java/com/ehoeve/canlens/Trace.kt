@@ -96,7 +96,9 @@ fun TraceScreen(model: AppModel, selected: FrameStore.Message?, onSelect: (Frame
     val dbcs = model.dbc.files.toList()
     var help by remember { mutableStateOf(false) }
 
-    val compiled = remember(trace.filter, dbcs, messages.size) { runCatching { Filter.compile(trace.filter, messages) { model.dbc.decoder(it.bus, it.id) } } }
+    // keyed on the messages array itself, not its size: the filter looks messages up by index, and another log with as
+    // many messages has other ones at those indexes (the store publishes a new array with every new message, and on clear)
+    val compiled = remember(trace.filter, dbcs, messages) { runCatching { Filter.compile(trace.filter, messages) { model.dbc.decoder(it.bus, it.id) } } }
     // while a filter is being typed and doesn't read yet, the last one that did stays in force
     val lastGood = remember { arrayOfNulls<Filter>(1) }
     if (compiled.isSuccess) lastGood[0] = compiled.getOrNull()

@@ -27,7 +27,7 @@ import kotlin.concurrent.thread
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-enum class LiveSource { NONE, COMMA, DASHKIT, DASHKIT_WIFI }
+enum class LiveSource { NONE, COMMA, DASHKIT }
 
 /** Phone sensor frames waiting for the car's to pass their time: a few seconds of them; older ones go first. */
 private const val MAX_PENDING = 1000
@@ -54,13 +54,16 @@ class LiveState(
         get() = phoneSensorsState.value
         set(value) { phoneSensorsState.value = value; preferences.edit().putBoolean("phoneSensors", value).apply() }
 
+    init {
+        // left by the DashKit's Wi-Fi link, which its firmware no longer has: the install key, the hotspot's name, its address
+        preferences.edit().remove("wifiKey").remove("wifiSsid").remove("dashKitWifi").apply()
+    }
+
     /** The last recording of the stream that is, or was last, running: what a session can reopen of it. */
     var recorded: Uri? = null
 
     /** The DashKit on USB while that is the live source: the way to ask it to transmit. */
     @Volatile var dashKit: DashKitUsb? = null; private set
-    /** The DashKit on Wi-Fi while that is the live source: its log and metrics. */
-    @Volatile var dashKitWifi: DashKitWifi? = null; private set
     /** The comma's own stats and log while it is the live source (from its bridge, when that publishes them). */
     @Volatile var comma: CommaStatus? = null; private set
     /** The DashKit's stats and log while streaming from a comma it is plugged into (dashkitd passes them on). */
@@ -148,50 +151,24 @@ class LiveState(
         }
     }
 
-    /** The key that lets this app, and nothing else on the network, install firmware over Wi-Fi; made once, sent with the Wi-Fi settings. */
-    fun wifiKey(): String = preferences.getString("wifiKey", null) ?: ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
-        .joinToString("") { "%02x".format(it) }.also { preferences.edit().putString("wifiKey", it).apply() }
-
     /**
-     * Installs the firmware in [uri] into the DashKit's other OTA slot, as DashPilot does over Bluetooth (it goes back
-     * to the old one if the new one doesn't start): over USB, else over Wi-Fi. Ends a stream first.
+     * Installs the firmware in [uri] into the DashKit's other OTA slot over USB, as DashPilot does over Bluetooth (it
+     * goes back to the old one if the new one doesn't start). Ends a stream first.
      */
-    fun flash(uri: Uri, usb: Boolean) {
+    fun flash(uri: Uri) {
         stop()
-        val how = if (usb) "USB" else "Wi-Fi"
         scope.launch(Dispatchers.IO) {
             val result = runCatching {
                 val image = (context.contentResolver.openInputStream(uri) ?: throw IOException("can't read the file")).use { it.readBytes() }
                 // an ESP32 app image starts with 0xE9: anything else is the wrong file (a zip, an APK)
                 if (image.isEmpty() || image[0] != 0xE9.toByte()) throw IOException("that isn't a firmware image (.bin)")
-                val progress = { percent: Int -> scope.launch { report("Installing over $how: $percent %") }; Unit }
-                if (usb) DashKitUsb(context).flash(image, progress) else flashOverWifi(image, progress)
+                val progress = { percent: Int -> scope.launch { report("Installing over USB: $percent %") }; Unit }
+                DashKitUsb(context).flash(image, progress)
             }
             // queued like the progress reports, so it comes after the last of them
             scope.launch {
-                report(result.fold({ if (it == "O,ok") "Firmware installed over $how: the DashKit is restarting" else "Not installed: ${it.removePrefix("O,error ")}" }, { "Not installed: ${it.message}" }))
+                report(result.fold({ if (it == "O,ok") "Firmware installed over USB: the DashKit is restarting" else "Not installed: ${it.removePrefix("O,error ")}" }, { "Not installed: ${it.message}" }))
             }
-        }
-    }
-
-    private fun flashOverWifi(image: ByteArray, progress: (Int) -> Unit): String {
-        java.net.Socket().use { socket ->
-            socket.connect(java.net.InetSocketAddress(findDashKit(), DashKitWifi.PORT), 5000)
-            socket.soTimeout = 30_000
-            val out = socket.getOutputStream()
-            out.write("O,${image.size},${wifiKey()}\n".toByteArray())
-            var told = 0
-            for (at in image.indices step 16384) {
-                out.write(image, at, minOf(16384, image.size - at))
-                val percent = (at + minOf(16384, image.size - at)) * 100 / image.size
-                if (percent >= told + 10) { told = percent; progress(percent) }
-            }
-            out.flush()
-            // the log and metrics come on the same connection: the answer is the "O" line among them
-            val reader = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
-            val until = System.currentTimeMillis() + 30_000   // its metrics come every second: a time limit, not a silence one
-            return generateSequence { if (System.currentTimeMillis() < until) reader.readLine() else null }.firstOrNull { it.startsWith("O,") }
-                ?: throw IOException("this DashKit's firmware can't install over Wi-Fi yet: install the wifi-stream build with DashPilot once")
         }
     }
 
@@ -204,15 +181,6 @@ class LiveState(
         }
     }
 
-    /** Over the phone's hotspot: at the address it had last time, else looked for there. */
-    fun startDashKitWifi() = start(LiveSource.DASHKIT_WIFI, "DashKit Wi-Fi") { sink, mine ->
-        DashKitWifi(findDashKit()).held(mine).use { wifi ->
-            wifi.status.onLine = { recorder?.note("dashkit", it) }
-            dashKitWifi = wifi
-            try { wifi.run(sink) } finally { if (dashKitWifi === wifi) dashKitWifi = null }
-        }
-    }
-
     /**
      * Makes this the connection of stream [mine], for [stop] to close; when that stream was stopped meanwhile (a
      * thread of an old stream still connecting), closes it instead and ends that thread.
@@ -221,17 +189,6 @@ class LiveState(
         synchronized(this@LiveState) { if (mine == generation) { connection = this; return this } }
         runCatching { close() }
         throw IOException("stopped")
-    }
-
-    private fun findDashKit(): String {
-        val last = preferences.getString("dashKitWifi", "").orEmpty()
-        val known = last.takeIf { it.isNotEmpty() }?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
-        if (known != null && CommaFinder.accepts(known, DashKitWifi.PORT)) return last
-        scope.launch { report("Looking for the DashKit on this phone's hotspot") }
-        val found = CommaFinder.find(CommaFinder.neighbours(), DashKitWifi.PORT, CommaFinder::accepts)?.hostAddress
-            ?: throw IOException("no DashKit found on this phone's Wi-Fi or hotspot (is its Wi-Fi on?)")
-        preferences.edit().putString("dashKitWifi", found).apply()
-        return found
     }
 
     private fun start(from: LiveSource, name: String, connect: (FrameSink, Int) -> Unit) {
@@ -306,7 +263,7 @@ class LiveState(
         val old = synchronized(this) { generation++; connection.also { connection = null } }
         job?.cancel(); job = null
         sensors?.stop(); sensors = null
-        runCatching { old?.close() }; dashKit = null; dashKitWifi = null
+        runCatching { old?.close() }; dashKit = null
         setRecording(false)
         if (source != LiveSource.NONE) {
             source = LiveSource.NONE
@@ -316,9 +273,12 @@ class LiveState(
         }
     }
 
-    /** [folder]: the recording's folder when it goes on in a new file. */
-    fun setRecording(on: Boolean, folder: String? = null) {
-        if (on == (recorder != null)) return
+    /**
+     * [folder]: the recording's folder when it goes on in a new file. Under the store's lock, which the stream's sink
+     * holds while it rolls over to a new file: a stop can't land between the old file's end and the new one's start.
+     */
+    fun setRecording(on: Boolean, folder: String? = null): Unit = synchronized(store) {
+        if (on == (recorder != null)) return@synchronized
         recordedFrames = 0
         if (on) {
             try { recorder = Recorder(context, if (source == LiveSource.COMMA) "comma" else "dashkit", folder).also { recording = it.folder + "/" + it.name; recorded = it.uri } } catch (e: Exception) { report("Recording failed: ${e.message}") }
