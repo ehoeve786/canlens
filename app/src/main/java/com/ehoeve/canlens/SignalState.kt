@@ -167,18 +167,19 @@ class SignalState(
                 }
             }
             if (started != generation) return@launch
-            // a name given before (an event's, typed in) stays with the same bits of the same message, though a new run
-            // no longer counts them as an event: they changed again, or the moment was dropped from a long stream
+            // a name given before (an event's, typed in) stays with the same bits of the same message; which event they belong
+            // to, if any, is this run's: they may have changed again, or the moment was dropped from a long stream
             val given = autoResults.filter { it.confidence >= NAMED }.associateBy { Triple(it.message, it.signal.start, it.signal.size) }
             autoResults = properNames(result.getOrDefault(emptyList()).map { s ->
                 given[Triple(s.message, s.signal.start, s.signal.size)]?.takeIf { s.confidence < NAMED }
-                    ?.let { Suggestion(s.message, s.signal.renamed(it.signal.name), it.evidence, NAMED, it.messageName, it.at) } ?: s
+                    ?.let { Suggestion(s.message, s.signal.renamed(it.signal.name), s.evidence, NAMED, it.messageName, s.at) } ?: s
             })
             // decoding by itself during a stream: what is new is said, since nobody may be looking at the list
             val fresh = autoResults.filter { it.confidence >= NAMED && key(it) !in named }
             if (keepDecoding && fresh.isNotEmpty()) report("Decode found " + fresh.take(3).joinToString { "${hexId(it.message.id)} ${it.signal.name}" } + if (fresh.size > 3) " and ${fresh.size - 3} more" else "")
+            // what was found is counted where it is listed, as names are given and fields added
             autoStatus = result.fold(
-                { found -> if (found.isEmpty()) "Nothing left to decode" else "${found.size} suggestions, ${found.count { it.confidence >= NAMED }} of them with a name or a check behind them" },
+                { found -> if (found.isEmpty()) "Nothing left to decode" else "" },
                 { "Decoding failed: ${it.message ?: it.javaClass.simpleName}" },
             )
             decoding = false
@@ -189,9 +190,9 @@ class SignalState(
     /** Called after each decode that worked: the app asks Claude about events it hasn't asked about. */
     var afterDecode: (() -> Unit)? = null
 
-    /** The events among the suggestions (fields that changed together once), by number. */
-    fun events(): Map<Int, List<Suggestion>> =
-        autoResults.filter { it.at != null }.groupBy { EVENT.find(it.signal.name)?.groupValues?.get(1)?.toInt() ?: 0 }.filterKeys { it > 0 }.toSortedMap()
+    /** The events among [list] (fields that changed together once), by number: from the evidence, which a name given later keeps. */
+    fun events(list: List<Suggestion> = autoResults): Map<Int, List<Suggestion>> =
+        list.filter { it.at != null }.groupBy { EVENT.find(it.evidence)?.groupValues?.get(1)?.toInt() ?: 0 }.filterKeys { it > 0 }.toSortedMap()
 
     /** The prefix the DBCs give [message]'s signals (VCSEC); UNK_<id> for a message they don't name or call UNK_ or NEW_. */
     fun prefixOf(message: FrameStore.Message): String {
@@ -379,7 +380,7 @@ class SignalState(
     }
 
     companion object {
-        private val EVENT = Regex("^E(\\d+)_")
+        private val EVENT = Regex(" · event (\\d+) at ")
         private val LIKE = Regex("^(?:LIKE|COPY)_(RATE_|TOTAL_)?(.+)_\\d+$")
         private val PLAIN = Regex("^(?:M(\\d+)_)?(COUNTER|CHECKSUM|CRC|MUX|FLAG|STATE|FIELD)_?(\\d*)$")
         private val KINDS = mapOf("COUNTER" to "counter", "CHECKSUM" to "checksum", "CRC" to "crc", "MUX" to "index", "FLAG" to "flag", "STATE" to "state", "FIELD" to "value")
