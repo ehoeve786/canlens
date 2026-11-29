@@ -39,7 +39,13 @@ android {
     buildTypes {
         debug { signingConfig = signingConfigs.getByName("debug") }
         // with the release key when there is one; without it (a local build, a fork) with the debug key as before
-        release { signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug") }
+        release {
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
+            // R8: unused code and resources out, the rest shortened. Debug builds stay as they are.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
