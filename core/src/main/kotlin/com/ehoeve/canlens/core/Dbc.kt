@@ -13,13 +13,16 @@ class Signal(
     /** Value of the message's multiplexor this signal is present for, or -1 when always present. */
     val muxValue: Int,
     val isMultiplexor: Boolean,
+    /** The DBC's [min|max] of the physical value; both null when it gives no range (absent or 0|0). */
+    val min: Double? = null,
+    val max: Double? = null,
 ) {
     var valueNames: Map<Long, String> = emptyMap()
 
     private val lastByte = if (littleEndian) (start + size - 1) / 8 else start / 8 + (size - (start % 8 + 1) + 7).coerceAtLeast(0) / 8
 
-    /** The same field under another name: sign, scale, unit, page and value names kept. */
-    fun renamed(name: String) = Signal(name, start, size, littleEndian, signed, factor, offset, unit, muxValue, isMultiplexor).also { it.valueNames = valueNames }
+    /** The same field under another name: sign, scale, range, unit, page and value names kept. */
+    fun renamed(name: String) = Signal(name, start, size, littleEndian, signed, factor, offset, unit, muxValue, isMultiplexor, min, max).also { it.valueNames = valueNames }
 
     /** Whether a payload of [length] bytes holds the whole signal. */
     fun fits(length: Int) = lastByte < length
@@ -117,7 +120,7 @@ class Dbc(val name: String, val messages: Map<Int, DbcMessage>, val head: String
 
     /**
      * DBC text: the file it was read from with only the changed messages written anew (their value names too; their
-     * comments and attributes stay). Ranges and receivers of a changed message's signals are not kept.
+     * comments and attributes stay). Receivers of a changed message's signals are not kept.
      */
     fun write(): String = buildString {
         append(head.ifEmpty { "VERSION \"\"\n\nNS_ :\n\nBS_:\n\nBU_: XXX\n\n" })
@@ -130,7 +133,7 @@ class Dbc(val name: String, val messages: Map<Int, DbcMessage>, val head: String
                 if (s.isMultiplexor) append('M')
                 if (s.muxValue >= 0 || s.isMultiplexor) append(' ')
                 append(": ").append(s.start).append('|').append(s.size).append('@').append(if (s.littleEndian) '1' else '0').append(if (s.signed) '-' else '+')
-                append(" (").append(number(s.factor)).append(',').append(number(s.offset)).append(") [0|0] \"").append(s.unit).append("\" XXX\n")
+                append(" (").append(number(s.factor)).append(',').append(number(s.offset)).append(") [").append(number(s.min ?: 0.0)).append('|').append(number(s.max ?: 0.0)).append("] \"").append(s.unit).append("\" XXX\n")
             }
             for (line in m.unread) append(line).append('\n')
             append('\n')
@@ -152,7 +155,7 @@ class Dbc(val name: String, val messages: Map<Int, DbcMessage>, val head: String
         private val MESSAGE = Regex("""^BO_ (\d+) (\w+) *: *(\d+)""")
         /** An SG_ line, also with a tab after SG_: it belongs to the message above it. */
         private val SIGNAL_LINE = Regex("""^\s*SG_\s""")
-        private val SIGNAL = Regex("""^\s*SG_\s+(\w+) *(M|m\d+M?)? *: *(\d+)\|(\d+)@([01])([+-]) *\(([^,]+),([^)]+)\) *\[[^]]*] *"([^"]*)"""")
+        private val SIGNAL = Regex("""^\s*SG_\s+(\w+) *(M|m\d+M?)? *: *(\d+)\|(\d+)@([01])([+-]) *\(([^,]+),([^)]+)\) *\[([^]|]*)\|?([^]]*)] *"([^"]*)"""")
         private val VALUES = Regex("""^VAL_ (\d+) (\w+) (.*)""")
         private val VALUE = Regex("""(-?\d+) "([^"]*)"""")
         private val STATUS = Regex("""^CM_ SG_ (\d+) (\w+) "(?:CanPilot|CANLens): (\w+)";""")
@@ -195,12 +198,16 @@ class Dbc(val name: String, val messages: Map<Int, DbcMessage>, val head: String
                     val m = SIGNAL.find(line) ?: run { unread += line; null } ?: continue
                     val g = m.groupValues
                     val mux = g[2]
+                    val min = g[9].trim().toDoubleOrNull()
+                    val max = g[10].trim().toDoubleOrNull()
+                    val ranged = min != null && max != null && (min != 0.0 || max != 0.0)
                     signals!! += Signal(
                         name = g[1], start = g[3].toInt(), size = g[4].toInt().coerceIn(1, 64),
                         littleEndian = g[5] == "1", signed = g[6] == "-",
-                        factor = g[7].trim().toDoubleOrNull() ?: 1.0, offset = g[8].trim().toDoubleOrNull() ?: 0.0, unit = g[9],
+                        factor = g[7].trim().toDoubleOrNull() ?: 1.0, offset = g[8].trim().toDoubleOrNull() ?: 0.0, unit = g[11],
                         muxValue = if (mux.startsWith("m")) mux.substring(1).trimEnd('M').toInt() else -1,
                         isMultiplexor = mux.endsWith("M"),
+                        min = min.takeIf { ranged }, max = max.takeIf { ranged },
                     )
                 } else {
                     finish()
