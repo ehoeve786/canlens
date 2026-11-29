@@ -290,10 +290,11 @@ class DbcState(
     private fun write(index: Int, value: LoadedDbc) {
         if (index >= 0) files[index] = value else files += value
         preferences.edit().putInt(busKey(value.dbc.name), value.bus).apply()
-        val text = value.dbc.write()
         val name = value.dbc.name
         val first = backedUp.add(name)
         scope.launch(io) {
+            // built here, not on the main thread: a big DBC takes a while; [io] runs one write at a time, in order
+            val text = value.dbc.write()
             if (first) runCatching { backUp(name) }
             runCatching { File(folder, name).writeWhole(text, Charsets.ISO_8859_1) }
             val bytes = text.toByteArray(Charsets.ISO_8859_1)

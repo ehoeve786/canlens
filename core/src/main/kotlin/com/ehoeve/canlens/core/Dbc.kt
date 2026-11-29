@@ -113,7 +113,7 @@ class Dbc(val name: String, val messages: Map<Int, DbcMessage>, val head: String
     fun withStatus(id: Int, signalName: String, status: String?): Dbc =
         Dbc(name, messages, head, tail.filter { !isStatus(it, id, signalName) } + listOfNotNull(status?.let { "CM_ SG_ ${dbcId(id)} $signalName \"CANLens: $it\";" }))
 
-    private fun isStatus(line: String, id: Int, signalName: String) = STATUS.find(line)?.let { id(it.groupValues[1]) == id && it.groupValues[2] == signalName } == true
+    private fun isStatus(line: String, id: Int, signalName: String) = line.startsWith("CM_ SG_ ") && STATUS.find(line)?.let { id(it.groupValues[1]) == id && it.groupValues[2] == signalName } == true
 
     /**
      * DBC text: the file it was read from with only the changed messages written anew (their value names too; their
@@ -137,7 +137,7 @@ class Dbc(val name: String, val messages: Map<Int, DbcMessage>, val head: String
         }
         val changed = messages.values.filter { it.source == null }.mapTo(HashSet()) { it.id }
         for (line in tail) {
-            val values = VALUES.find(line)
+            val values = if (line.startsWith("VAL_ ")) VALUES.find(line) else null
             if (values == null || id(values.groupValues[1]) !in changed) append(line).append('\n')
         }
         for (m in messages.values) if (m.id in changed) for (s in m.signals) if (s.valueNames.isNotEmpty()) {

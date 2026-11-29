@@ -95,10 +95,11 @@ object Analysis {
      * same value every time: tried with common factors. Different values: any factor that fits them all, and from
      * three points on any factor and offset.
      */
-    fun findByValue(store: FrameStore, points: List<Pair<Int, Double>>, tolerance: Double, limit: Int = 50): List<FieldMatch> {
+    fun findByValue(store: FrameStore, points: List<Pair<Int, Double>>, tolerance: Double, limit: Int = 50, taken: FrameStore.Snapshots? = null): List<FieldMatch> {
         if (points.isEmpty()) return emptyList()
         val sorted = points.sortedBy { it.first }
-        val snapshots = store.snapshots(IntArray(sorted.size) { sorted[it].first })
+        // [taken]: the same snapshots, at [points]' times in order, read by the caller already
+        val snapshots = taken ?: store.snapshots(IntArray(sorted.size) { sorted[it].first })
         val wanted = DoubleArray(sorted.size) { sorted[it].second }
         val sameValue = wanted.all { abs(it - wanted[0]) <= tolerance }
         val found = ArrayList<FieldMatch>()
@@ -202,10 +203,22 @@ object Analysis {
      * by one are named COUNTER, a byte whose bits all flip about half the time CHECKSUM, the rest FIELD.
      * Big-endian fields come out as one field per byte.
      */
-    fun guessFields(store: FrameStore, message: FrameStore.Message): List<Signal> {
-        val activity = store.bitActivity(only = message).getOrNull(message.index) ?: return emptyList()
-        val flips = activity.inside
-        val bits = message.data.size * 8
+    fun guessFields(store: FrameStore, message: FrameStore.Message, loaded: FrameStore.Payloads? = null): List<Signal> {
+        // the frames are read once and every segment decoded from them (shorter frames are zero-padded, longer ones cut)
+        val p = loaded ?: store.payloads(message)
+        if (p.size == 0) return emptyList()
+        // each bit's flips between consecutive frames: as the store counts them, for the bits within the payload
+        val flips = IntArray(p.length * 8)
+        for (k in 1 until p.size) {
+            val a = (k - 1) * p.length
+            val b = k * p.length
+            for (byte in 0 until p.length) {
+                var changed = (p.data[a + byte].toInt() xor p.data[b + byte].toInt()) and 0xFF
+                while (changed != 0) { flips[byte * 8 + Integer.numberOfTrailingZeros(changed)]++; changed = changed and (changed - 1) }
+            }
+        }
+        val frames = p.size
+        val bits = p.length * 8
         val segments = ArrayList<Signal>()
         var bit = 0
         while (bit < bits) {
@@ -217,8 +230,6 @@ object Analysis {
             bit++
         }
         val result = ArrayList<Signal>()
-        // the frames are read once and every segment decoded from them (shorter frames are zero-padded)
-        val p = store.payloads(message)
         for (segment in joinCarries(segments, p, null)) {
             val start = segment.start
             val size = segment.size
@@ -236,8 +247,8 @@ object Analysis {
                 }
             }
             val counter = size in 2..8 && p.size >= 8 && steps >= (p.size - 1) * 0.9
-            val checksum = !counter && size == 8 && start % 8 == 0 && activity.frames >= 8 &&
-                (start until start + 8).all { flips[it] in (activity.frames * 0.3).toInt()..(activity.frames * 0.7).toInt() }
+            val checksum = !counter && size == 8 && start % 8 == 0 && frames >= 8 &&
+                (start until start + 8).all { flips[it] in (frames * 0.3).toInt()..(frames * 0.7).toInt() }
             result += if (counter || checksum) Signal((if (counter) "COUNTER_" else "CHECKSUM_") + start, start, size, true, false, 1.0, 0.0, "", -1, false) else plain
         }
         return result
@@ -258,8 +269,8 @@ object Analysis {
                 var changes = 0
                 var carries = 0
                 for (i in 1 until n) {
-                    val a = (rows?.get(i - 1) ?: (i - 1)) * p.length
-                    val b = (rows?.get(i) ?: i) * p.length
+                    val a = (if (rows == null) i - 1 else rows[i - 1]) * p.length
+                    val b = (if (rows == null) i else rows[i]) * p.length
                     if (next.raw(p.data, a) == next.raw(p.data, b)) continue
                     changes++
                     if (abs(joined.raw(p.data, b) - joined.raw(p.data, a)) < (1L shl low.size) / 2) carries++
@@ -310,30 +321,29 @@ object Analysis {
      */
     fun similarBits(store: FrameStore, message: FrameStore.Message, bit: Int, window: Int = 3000, limit: Int = 20): List<SimilarBit> {
         val known = store.messages
-        val times = ArrayList<Int>()
-        val previous = Array(known.size) { ByteArray(FrameStore.MAX_PAYLOAD) }
-        val previousLength = IntArray(known.size)
-        // first the chosen bit's flips, then every other bit's against them
-        fun walk(visit: (m: Int, b: Int, time: Int) -> Unit) {
-            previousLength.fill(0)
-            val frame = ByteArray(FrameStore.MAX_PAYLOAD)
-            for (chunk in store.chunks) { val blob = chunk.blob.reader(); for (i in 0 until chunk.size) {
-                val m = chunk.message[i].toInt() and 0xFFFF
-                if (m >= known.size) continue
-                val start = chunk.start(i)
-                val length = chunk.end[i] - start
-                blob.get(start, frame, 0, length)
-                val last = previous[m]
-                for (byte in 0 until minOf(length, previousLength[m])) {
-                    var changed = (frame[byte].toInt() xor last[byte].toInt()) and 0xFF
-                    while (changed != 0) { val b = Integer.numberOfTrailingZeros(changed); visit(m, byte * 8 + b, chunk.time[i]); changed = changed and (changed - 1) }
-                }
-                System.arraycopy(frame, 0, last, 0, length)
-                previousLength[m] = length
-            } }
-        }
-        walk { m, b, time -> if (m == message.index && b == bit) times += time }
-        if (times.size < 2) return emptyList()
+        val chunks = store.chunks
+        val frame = ByteArray(FrameStore.MAX_PAYLOAD)
+        // first the chosen bit's flips, read from its own message's frames only
+        var stamps = IntArray(64)
+        var count = 0
+        val wanted = message.index
+        val byte = bit / 8
+        var before = -1
+        var beforeLength = 0
+        for (chunk in chunks) { val blob = chunk.blob.reader(); for (i in 0 until chunk.size) {
+            if (chunk.message[i].toInt() and 0xFFFF != wanted) continue
+            val start = chunk.start(i)
+            val length = chunk.end[i] - start
+            val now = if (byte < length) { blob.get(start + byte, frame, 0, 1); frame[0].toInt() shr (bit % 8) and 1 } else -1
+            if (byte < minOf(length, beforeLength) && now != before) {
+                if (count == stamps.size) stamps = stamps.copyOf(count * 2)
+                stamps[count++] = chunk.time[i]
+            }
+            before = now
+            beforeLength = length
+        } }
+        if (count < 2) return emptyList()
+        stamps = stamps.copyOf(count)
         // counters per bit of every message, key = message * BITS + bit: plain arrays while they are small enough, else maps
         val slots = known.size.toLong() * BITS
         val dense = slots <= DENSE_SLOTS
@@ -341,21 +351,39 @@ object Analysis {
         val allCounts = if (dense) IntArray(slots.toInt()) else null
         val togetherMap = if (dense) null else HashMap<Int, Int>()
         val allMap = if (dense) null else HashMap<Int, Int>()
-        val stamps = times.toIntArray()
-        walk { m, b, time ->
-            if (m == message.index && b == bit) return@walk
-            val key = m * BITS + b
-            var at = java.util.Arrays.binarySearch(stamps, time)
-            if (at < 0) at = -at - 1
+        // then every other bit's flips against them; the frames are in time order, so the next stamp only moves forward
+        val previous = Array(known.size) { ByteArray(FrameStore.MAX_PAYLOAD) }
+        val previousLength = IntArray(known.size)
+        var at = 0
+        for (chunk in chunks) { val blob = chunk.blob.reader(); for (i in 0 until chunk.size) {
+            val m = chunk.message[i].toInt() and 0xFFFF
+            if (m >= known.size) continue
+            val start = chunk.start(i)
+            val length = chunk.end[i] - start
+            blob.get(start, frame, 0, length)
+            val last = previous[m]
+            val time = chunk.time[i]
+            while (at < stamps.size && stamps[at] < time) at++
             val near = (at < stamps.size && stamps[at] - time <= window) || (at > 0 && time - stamps[at - 1] <= window)
-            if (dense) {
-                allCounts!![key]++
-                if (near) togetherCounts!![key]++
-            } else {
-                allMap!![key] = (allMap[key] ?: 0) + 1
-                if (near) togetherMap!![key] = (togetherMap[key] ?: 0) + 1
+            for (byte in 0 until minOf(length, previousLength[m])) {
+                var changed = (frame[byte].toInt() xor last[byte].toInt()) and 0xFF
+                while (changed != 0) {
+                    val b = byte * 8 + Integer.numberOfTrailingZeros(changed)
+                    changed = changed and (changed - 1)
+                    if (m == wanted && b == bit) continue
+                    val key = m * BITS + b
+                    if (dense) {
+                        allCounts!![key]++
+                        if (near) togetherCounts!![key]++
+                    } else {
+                        allMap!![key] = (allMap[key] ?: 0) + 1
+                        if (near) togetherMap!![key] = (togetherMap[key] ?: 0) + 1
+                    }
+                }
             }
-        }
+            System.arraycopy(frame, 0, last, 0, length)
+            previousLength[m] = length
+        } }
         val found = ArrayList<SimilarBit>()
         fun add(key: Int, hits: Int, all: Int) {
             if (hits < 2) return
@@ -416,6 +444,7 @@ object Analysis {
         }
         for (chunk in chunks) {
             val size = chunk.size
+            val blob = chunk.blob.reader()
             for (i in 0 until size) {
                 val m = chunk.message[i].toInt() and 0xFFFF
                 if (m >= slot.size) continue
@@ -425,7 +454,7 @@ object Analysis {
                 var t = times[s]!!
                 if (n[s] == t.size) { t = t.copyOf(n[s] * 2); times[s] = t; data[s] = data[s]!!.copyOf(n[s] * 2 * length) }
                 val start = chunk.start(i)
-                chunk.blob.get(start, data[s]!!, n[s] * length, minOf(length, chunk.end[i] - start))
+                blob.get(start, data[s]!!, n[s] * length, minOf(length, chunk.end[i] - start))
                 t[n[s]++] = chunk.time[i]
             }
         }

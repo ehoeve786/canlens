@@ -109,7 +109,9 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
     val other = model.other
     val mine = model.mine
     val different = remember(other, mine, message, message.data.size) { if (other == null || mine == null) null else mine.differences(other, message.bus, message.id, message.data.size * 8) }
-    val payloads by produceState<FrameStore.Payloads?>(null, slow, message) { value = withContext(Dispatchers.Default) { store.payloads(message) } }
+    // with the message they are of: for a moment after another message is opened, they are still the last one's
+    val loaded by produceState<Pair<FrameStore.Message, FrameStore.Payloads>?>(null, slow, message) { value = withContext(Dispatchers.Default) { message to store.payloads(message) } }
+    val payloads = loaded?.takeIf { it.first === message }?.second
     // each page of a multiplexed message: index in [payloads] of its last frame at the cursor, so its signals show a value whichever page is up
     val pageFrames = remember(payloads, cursor, following, decoder) {
         val mux = decoder?.multiplexor
@@ -136,9 +138,11 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
     // while a stream runs, guessing waits until asked for
     var guessWanted by remember(message) { mutableStateOf(false) }
     val guessing = !live || guessWanted
-    val guesses by produceState(emptyList<Signal>(), slow, message, signals, guessing) {
-        value = if (!guessing) emptyList()
-            else withContext(Dispatchers.Default) { Analysis.guessFields(store, message).filter { guess -> signals.none { known -> known.bits.any { it in guess.bits } } } }
+    // from the payloads already read: no pass of its own
+    val guesses by produceState(emptyList<Signal>(), payloads, signals, guessing) {
+        val held = payloads
+        value = if (!guessing || held == null) emptyList()
+            else withContext(Dispatchers.Default) { Analysis.guessFields(store, message, held).filter { guess -> signals.none { known -> known.bits.any { it in guess.bits } } } }
     }
     val markerTimes = model.trace.markers.map { seconds(it.time) }
     val plots = model.plot.keys.toList()
