@@ -252,7 +252,7 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
         onClose = { keying = false }) { model.askClaude(events) }
     naming?.let { number ->
         val at = events[number]?.first()?.at
-        val claude = model.claudeNames[number]
+        val claude = at?.let { model.claudeNames[it] }
         var name by remember(number) { mutableStateOf(claude?.first?.takeIf { it != "unclear" }.orEmpty()) }
         if (at == null) naming = null else AlertDialog(
             onDismissRequest = { naming = null },
@@ -327,7 +327,7 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
                 }
                 if (events.isNotEmpty() || model.signals.rejectedCount > 0) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((number, fields) in events) AssistChip(onClick = { naming = number }, label = { Text("E$number · ${fields.size} fields · %.0f s".format(seconds(fields[0].at!!)) +
-                        (model.claudeNames[number]?.let { " · Claude: ${it.first}" } ?: hints[number]?.let { " · $it" }).orEmpty()) })
+                        (model.claudeNames[fields[0].at!!]?.let { " · Claude: ${it.first}" } ?: hints[number]?.let { " · $it" }).orEmpty()) })
                     // turned down before: they stay away until asked back
                     if (model.signals.rejectedCount > 0) AssistChip(enabled = !model.signals.decoding, onClick = { model.signals.restoreRejected() }, label = { Text("Bring back ${model.signals.rejectedCount} rejected") })
                 }
