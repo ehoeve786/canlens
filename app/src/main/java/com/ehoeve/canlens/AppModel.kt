@@ -350,7 +350,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         return Triple(DbcMessage(s.message.id, "NEW_${hexId(s.message.id)}", s.message.data.size, listOfNotNull(selector, s.signal)), s.signal, false)
     }
 
-    /** Claude's names for Decode's events (number to name and why), from [askClaude], and how asking went. */
+    /**
+     * Claude's names for Decode's events (name and why), from [askClaude], by the event's moment: a new decode can number the
+     * events differently, and a later ask adds to them. And how asking went.
+     */
     var claudeNames by mutableStateOf<Map<Int, Pair<String, String>>>(emptyMap()); private set
     var claudeStatus by mutableStateOf(""); private set
     /** The user's Anthropic API key: kept in the app's own storage (not backed up), sent only to api.anthropic.com. */
@@ -372,7 +375,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             claudeStatus = runCatching {
                 val report = withContext(Dispatchers.Default) { eventReport(events) }
                 val answers = withContext(Dispatchers.IO) { Claude.ask(key, report) }
-                claudeNames = answers.associate { it.optInt("event") to (it.optString("name") to it.optString("why")) }
+                claudeNames = claudeNames + answers.mapNotNull { a -> events[a.optInt("event")]?.get(0)?.at?.let { it to (a.optString("name") to a.optString("why")) } }
                 var named = 0
                 for (answer in answers) {
                     val fields = events[answer.optInt("event")] ?: continue
