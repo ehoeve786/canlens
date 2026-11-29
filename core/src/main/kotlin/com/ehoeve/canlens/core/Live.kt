@@ -92,7 +92,23 @@ object CommaFinder {
         }
     }
 
+    /**
+     * Where the comma publishes on [port] now. The [known] addresses (typed, last found) are tried first, with time for a
+     * busy hotspot. Then [candidates] are scanned, since the comma's address can change: once quickly, once slowly.
+     * [searching] is called before the scan. Null if not found.
+     */
+    fun locate(known: List<InetAddress>, candidates: () -> List<InetAddress>, port: Int, searching: () -> Unit = {},
+               test: (InetAddress, Int, Int) -> Boolean = ::publishes): InetAddress? {
+        for (host in known.distinct()) if (test(host, port, SLOW_MS)) return host
+        searching()
+        val all = candidates()
+        for (timeout in intArrayOf(FAST_MS, SLOW_MS)) find(all, port) { host, p -> test(host, p, timeout) }?.let { return it }
+        return null
+    }
+
     private const val THREADS = 64
+    private const val FAST_MS = 400
+    private const val SLOW_MS = 1500
 }
 
 /**

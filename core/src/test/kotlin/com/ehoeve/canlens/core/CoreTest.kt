@@ -808,6 +808,22 @@ class CoreTest {
         }
     }
 
+    @Test fun locatesTheCommaWhereItWasThenByScanning() {
+        val a = (1..6).map { InetAddress.getByAddress(byteArrayOf(10, 0, 0, it.toByte())) }
+        var scanned = 0
+        val scan = { scanned++; a }
+        // still where it was: no scan
+        assertEquals(a[1], CommaFinder.locate(listOf(a[1]), scan, 0, test = { host, _, _ -> host == a[1] }))
+        assertEquals(0, scanned)
+        // a new address: found by the scan
+        assertEquals(a[4], CommaFinder.locate(listOf(a[1]), scan, 0, test = { host, _, _ -> host == a[4] }))
+        assertEquals(1, scanned)
+        // a busy link: only the slow pass gets an answer
+        assertEquals(a[3], CommaFinder.locate(emptyList(), scan, 0, test = { host, _, ms -> host == a[3] && ms > 1000 }))
+        // nowhere
+        assertNull(CommaFinder.locate(listOf(a[0]), scan, 0, test = { _, _, _ -> false }))
+    }
+
     @Test fun autoDecodeSkipsCopiesAndSignalsRepeatedInTheirOwnFrame() {
         val dbc = Dbc.parse("BO_ 256 M: 2 XXX\n SG_ level : 0|8@1+ (1,0) [0|0] \"\" XXX\n", "d")
         val store = FrameStore()

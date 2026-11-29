@@ -84,14 +84,17 @@ class LiveState(
 
     /**
      * [address] is where the comma was last, optionally with `:port` when its `can` service isn't on the default port;
-     * it may be empty. Each time the stream (re)connects, a comma that no longer answers there is looked for on the
-     * phone's Wi-Fi and hotspot, and the address it is found at is kept for the next time.
+     * empty for where it was found last. Each time the stream (re)connects, the addresses it was found at are tried
+     * first; a comma that no longer answers there is looked for on the phone's Wi-Fi and hotspot, and its new address kept.
      */
     fun startComma(address: String) {
-        val typed = address.trim()
-        val port = typed.substringAfter(':', "").trim().toIntOrNull() ?: CommaStream.cerealPort("can")
+        // empty: where it was found last time
+        val where = address.trim().ifEmpty { commaAddress.trim() }
+        val port = where.substringAfter(':', "").trim().toIntOrNull() ?: CommaStream.cerealPort("can")
+        // the typed address, then wherever it was found since: a reconnect tries that first
+        val known = listOf(where.substringBefore(':').trim()).filter { it.isNotEmpty() }.toMutableList()
         start(LiveSource.COMMA, "comma") { sink, mine ->
-            val host = findComma(typed.substringBefore(':'), port)
+            val host = findComma(known, port)
             // the DashKit's chassis bus, from dashkitd on the comma, as bus 3; a comma without it just has no bus 3.
             // It is connected again while the comma's stream runs: it ends after a quiet spell, and the car's bus may sleep.
             val done = AtomicBoolean()
@@ -132,11 +135,15 @@ class LiveState(
         }
     }
 
-    private fun findComma(last: String, port: Int): String {
-        val known = last.takeIf { it.isNotEmpty() }?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
-        if (known != null && CommaFinder.publishes(known, port)) return last
-        scope.launch { report("Looking for the comma on this phone's Wi-Fi and hotspot") }
-        val found = CommaFinder.find(CommaFinder.neighbours(), port)?.hostAddress ?: throw IOException("no comma found on this phone's Wi-Fi or hotspot (is its bridge running?)")
+    /** [known]: addresses to try first, most recent first; only the stream's reconnect loop uses it, one call at a time. */
+    private fun findComma(known: MutableList<String>, port: Int): String {
+        val resolved = known.map { runCatching { InetAddress.getByName(it) }.getOrNull() }
+        val found = CommaFinder.locate(resolved.filterNotNull(), CommaFinder::neighbours, port, { scope.launch { report("Looking for the comma on this phone's Wi-Fi and hotspot") } })
+            ?.hostAddress ?: throw IOException("no comma found on this phone's Wi-Fi or hotspot (is its bridge running?)")
+        // still where it was tried first (a typed name too): nothing to save
+        if (resolved.firstOrNull()?.hostAddress == found) return found
+        known.remove(found); known.add(0, found)
+        if (known.size > 3) known.removeAt(3)
         val saved = if (port == CommaStream.cerealPort("can")) found else "$found:$port"
         preferences.edit().putString("comma", saved).apply()
         scope.launch { commaAddress = saved; report("Found the comma at $found") }
