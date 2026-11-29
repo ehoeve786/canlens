@@ -25,9 +25,12 @@ object Claude {
     const val FILL = "You help reverse-engineer one CAN message of the user's car. You get the fields its DBC already has, how each " +
         "bit no field covers behaved over the whole log, the fields a heuristic decoder proposes, documented signals elsewhere that " +
         "change at the same moments as those bits, and the user's markers (notes on moments, with this message's payload then). " +
-        "Bit n is bit n % 8 of byte n / 8 (bit 0 the least significant); fields are little-endian: start is the lowest bit. Propose " +
-        "fields for the uncovered bits only, none overlapping a DBC field or each other. Answer with only a JSON array, one object per " +
-        "field: {\"start\": its start bit, \"size\": bits, \"signed\": true or false, \"factor\": number, \"offset\": number, \"name\": two " +
+        "Bit n is bit n % 8 of byte n / 8 (bit 0 the least significant). Start is a field's lowest bit; for a big-endian (Motorola) " +
+        "field it is its most significant bit, as in a DBC. In a message with a multiplexor, a field marked page N is present only when " +
+        "the multiplexor is N, so its bits are free on other pages. Propose fields for the uncovered bits only, none overlapping a DBC " +
+        "field or each other on a page both are on. Answer with only a JSON array, one object per field: {\"start\": its start bit, " +
+        "\"size\": bits, \"big_endian\": true only for a big-endian field, \"mux\": the page value, only for a field present on one page " +
+        "of a multiplexed message, \"signed\": true or false, \"factor\": number, \"offset\": number, \"name\": two " +
         "to four plain words for what it means (counter, checksum included), \"values\": {\"0\": \"OFF\", \"1\": \"ON\"} (a short upper-case " +
         "name for each state; {} for a measured value), \"reason\": one short sentence naming the evidence, \"confidence\": 0 to 1}. A fit " +
         "that rests on few frames or few flips gets a low confidence. Use \"unclear\" as the name of a field you can tell nothing " +
