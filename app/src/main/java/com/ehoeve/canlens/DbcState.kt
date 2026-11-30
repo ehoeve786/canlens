@@ -29,6 +29,7 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
 import kotlin.coroutines.cancellation.CancellationException
+import androidx.core.content.edit
 
 /**
  * A DBC in use and the bus it decodes ([ALL_BUSES] for every bus). Kept as a private copy in the app's files, and every
@@ -141,17 +142,17 @@ class DbcState(
     fun setBus(index: Int, bus: Int) {
         val old = files[index]
         files[index] = LoadedDbc(old.dbc, bus)
-        preferences.edit().putInt(busKey(old.dbc.name), bus).apply()
+        preferences.edit { putInt(busKey(old.dbc.name), bus) }
     }
 
     fun remove(index: Int) {
         val old = files.removeAt(index)
         val name = old.dbc.name
-        preferences.edit().remove("bus:$name").remove("busDashKit:$name").apply()
+        preferences.edit { remove("bus:$name"); remove("busDashKit:$name") }
         // after the writes still waiting on [io]: one of them would make the file, and its outside copy, again
         scope.launch(io) {
             File(folder, name).delete()
-            preferences.edit().remove("uri:$name").remove("seen:$name").apply()
+            preferences.edit { remove("uri:$name"); remove("seen:$name") }
         }
         // Undo doesn't bring a removed DBC back
         forget(old.dbc.name)
@@ -296,7 +297,7 @@ class DbcState(
 
     private fun write(index: Int, value: LoadedDbc) {
         if (index >= 0) files[index] = value else files += value
-        preferences.edit().putInt(busKey(value.dbc.name), value.bus).apply()
+        preferences.edit { putInt(busKey(value.dbc.name), value.bus) }
         val name = value.dbc.name
         val first = backedUp.add(name)
         scope.launch(io) {
@@ -309,15 +310,15 @@ class DbcState(
                 var uri = outside(name)
                 // changed by something else since the app read or wrote it: that stays, the app's version goes to a new copy
                 val changed = changedOutside(name, uri)
-                if (changed) { preferences.edit().remove("uri:$name").remove("seen:$name").apply(); uri = outside(name) }
+                if (changed) { preferences.edit { remove("uri:$name"); remove("seen:$name") }; uri = outside(name) }
                 (context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("can't write the file")).use { it.write(bytes) }
-                preferences.edit().putString("seen:$name", fingerprint(bytes)).apply()
+                preferences.edit { putString("seen:$name", fingerprint(bytes)) }
                 if (changed) withContext(Dispatchers.Main) { report("$name was changed outside the app, so it was left as it is: the app's version is in a new copy in Download/CANLens/dbc/") }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 // gone, or no longer allowed: the next change goes to a new copy; anything else may pass, the file is kept
                 val lost = e is SecurityException || e is FileNotFoundException
-                if (lost) preferences.edit().remove("uri:$name").remove("seen:$name").apply()
+                if (lost) preferences.edit { remove("uri:$name"); remove("seen:$name") }
                 withContext(Dispatchers.Main) { report("$name: only saved inside the app this time (${e.message ?: "can't write the file"})") }
             }
         }
@@ -362,7 +363,7 @@ class DbcState(
         put(MediaStore.Downloads.DISPLAY_NAME, name)
         put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
         put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CANLens/dbc")
-    }) ?: throw IOException("can't create it in Downloads")).also { preferences.edit().putString("uri:$name", it.toString()).apply() }
+    }) ?: throw IOException("can't create it in Downloads")).also { preferences.edit { putString("uri:$name", it.toString()) } }
 
     private companion object { const val HISTORY = 10 }
 }

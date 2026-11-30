@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.ehoeve.canlens.core.FrameStore
+import androidx.core.content.edit
 
 /** A moment the user noted, in store time. */
 class Marker(val time: Int, val note: String)
@@ -44,7 +45,7 @@ class TraceState(private val store: FrameStore, private val preferences: SharedP
 
     fun forgetFilter(text: String) { recentFilters.remove(text); saveFilters() }
 
-    private fun saveFilters() = preferences.edit().putString("filters", recentFilters.joinToString("\n")).apply()
+    private fun saveFilters() = preferences.edit { putString("filters", recentFilters.joinToString("\n")) }
 
     /** Other data is coming: everything tied to the old data goes; the filter stays. */
     fun reset(cursor: Int, follow: Boolean) {
