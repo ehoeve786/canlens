@@ -1,5 +1,7 @@
 package com.ehoeve.canlens
 
+import com.ehoeve.canlens.core.NamingProvider
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -30,28 +33,45 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 
-/** Claude (the car it is told about, the model asked, the key) and the local API for an assistant in Termux. */
+/** Naming (Claude or Grok: the car it is told about, the model asked, the key) and the local API for an assistant in Termux. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(model: AppModel, onClose: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     var car by remember { mutableStateOf(model.carName) }
     var claudeModel by remember { mutableStateOf(model.claudeModel) }
-    var hasKey by remember { mutableStateOf(model.claudeKey.isNotEmpty()) }
+    var grokModel by remember { mutableStateOf(model.grokModel) }
+    var hasClaudeKey by remember { mutableStateOf(model.claudeKey.isNotEmpty()) }
+    var hasGrokKey by remember { mutableStateOf(model.grokKey.isNotEmpty()) }
+    val provider = model.namingProvider
+    val modelId = if (provider == NamingProvider.GROK) grokModel else claudeModel
+    val hasKey = if (provider == NamingProvider.GROK) hasGrokKey else hasClaudeKey
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Settings", style = MaterialTheme.typography.titleLarge)
 
-            SectionTitle("Claude")
+            SectionTitle("Naming")
             OutlinedTextField(car, { car = it; model.setCar(it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("The car") },
                 placeholder = { Text("Tesla Model Y") })
-            Hint("Told to Claude with what it is asked, as a hint for what the fields mean. Left blank, Claude isn't told.")
-            OutlinedTextField(claudeModel, { claudeModel = it; model.useClaudeModel(it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Model") },
-                placeholder = { Text(Claude.DEFAULT_MODEL) })
-            Hint("The Anthropic model asked; blank: ${Claude.DEFAULT_MODEL}.")
+            Hint("Told with what the model is asked, as a hint for what the fields mean. Left blank, it isn't told.")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in NamingProvider.entries) {
+                    FilterChip(selected = provider == option, onClick = { model.useNamingProvider(option) }, label = { Text(option.label) })
+                }
+            }
+            Hint("Claude (Anthropic) is the default. Grok uses your own key at api.x.ai; the two keys are kept apart.")
+            OutlinedTextField(modelId, { id -> if (provider == NamingProvider.GROK) { grokModel = id; model.useGrokModel(id) } else { claudeModel = id; model.useClaudeModel(id) } },
+                Modifier.fillMaxWidth(), singleLine = true, label = { Text("Model") },
+                placeholder = { Text(provider.defaultModel) })
+            Hint(if (provider == NamingProvider.GROK) "The xAI model asked; blank: ${NamingProvider.GROK.defaultModel}."
+                else "The Anthropic model asked; blank: ${NamingProvider.CLAUDE.defaultModel}.")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Hint(if (hasKey) "An API key is kept on this phone, encrypted." else "No API key yet: it is asked for the first time Claude is.", Modifier.weight(1f))
-                if (hasKey) TextButton(onClick = { model.claudeKey = ""; hasKey = false }) { Text("Forget it") }
+                Hint(if (hasKey) "An API key is kept on this phone, encrypted."
+                    else "No API key yet: it is asked for the first time ${provider.label} is.", Modifier.weight(1f))
+                if (hasKey) TextButton(onClick = {
+                    model.namingKey = ""
+                    if (provider == NamingProvider.GROK) hasGrokKey = false else hasClaudeKey = false
+                }) { Text("Forget it") }
             }
 
             SectionTitle("Local API")

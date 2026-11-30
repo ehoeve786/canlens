@@ -17,7 +17,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ehoeve.canlens.core.Align
 import com.ehoeve.canlens.core.Analysis
+import org.json.JSONArray
 import org.json.JSONObject
+import com.ehoeve.canlens.core.Naming
+import com.ehoeve.canlens.core.NamingProvider
 import com.ehoeve.canlens.core.BitSummary
 import com.ehoeve.canlens.core.Export
 import com.ehoeve.canlens.core.Fill
@@ -90,7 +93,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         plot.view = view
         signals.reset()
         claudeFits = emptyList()
-        // what Claude was asked about, and said, was of the data before: a late answer must not name this data's fields
+        // what the model was asked about, and said, was of the data before: a late answer must not name this data's fields
         claudeJob?.cancel(); claudeJob = null; asking = false
         asked.clear(); claudeNames = emptyMap(); claudeStatus = ""
         clearCompare()
@@ -360,7 +363,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Claude's names for Decode's events (name and why), from [askClaude], by the event's moment: a new decode can number the
+     * Names for Decode's events (name and why), from [nameEvents], by the event's moment: a new decode can number the
      * events differently, and a later ask adds to them. And how asking went.
      */
     var claudeNames by mutableStateOf<Map<Int, Pair<String, String>>>(emptyMap()); private set
@@ -373,18 +376,51 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var claudeKey: String
         get() = secrets.get("claudeKey")
         set(value) { secrets.put("claudeKey", value.trim()) }
+    /**
+     * The user's xAI API key, kept the same way as [claudeKey], sent only to api.x.ai. A separate key so a Claude
+     * key already on the phone is left alone when Grok is used.
+     */
+    var grokKey: String
+        get() = secrets.get("grokKey")
+        set(value) { secrets.put("grokKey", value.trim()) }
 
-    /** The car the data is from ("Tesla Model Y"), told to Claude; blank: not told. */
+    /** The car the data is from ("Tesla Model Y"), told to the model; blank: not told. */
     var carName by mutableStateOf(preferences.getString("carName", "").orEmpty()); private set
     fun setCar(name: String) { carName = name.trim(); preferences.edit { putString("carName", carName) } }
-    /** What Claude is told first about the car, or nothing when [carName] is blank. */
+    /** What the model is told first about the car, or nothing when [carName] is blank. */
     private val carLine: String get() = carName.takeIf { it.isNotBlank() }?.let { "Car: $it. " }.orEmpty()
 
-    /** Which Claude model is asked; blank: [Claude.DEFAULT_MODEL]. */
-    var claudeModel by mutableStateOf(preferences.getString("claudeModel", "").orEmpty().ifBlank { Claude.DEFAULT_MODEL }); private set
+    /**
+     * Claude or Grok: which service is asked to name events and fill in bits. Claude is the default, so a phone
+     * already using Anthropic is unchanged until Grok is chosen in Settings.
+     */
+    var namingProvider by mutableStateOf(
+        preferences.getString("namingProvider", null)?.let { runCatching { NamingProvider.valueOf(it) }.getOrNull() } ?: NamingProvider.CLAUDE,
+    ); private set
+    fun useNamingProvider(provider: NamingProvider) {
+        namingProvider = provider
+        preferences.edit { putString("namingProvider", provider.name) }
+    }
+    val namingLabel: String get() = namingProvider.label
+    /** The selected provider's key or model; blank model: that provider's default. */
+    var namingKey: String
+        get() = if (namingProvider == NamingProvider.GROK) grokKey else claudeKey
+        set(value) { if (namingProvider == NamingProvider.GROK) grokKey = value else claudeKey = value }
+    val namingModel: String get() = if (namingProvider == NamingProvider.GROK) grokModel else claudeModel
+    fun useNamingModel(id: String) { if (namingProvider == NamingProvider.GROK) useGrokModel(id) else useClaudeModel(id) }
+    val askingStatus: String get() = "Asking ${namingProvider.label}…"
+
+    /** Which Claude model is asked; blank: [NamingProvider.CLAUDE.defaultModel]. */
+    var claudeModel by mutableStateOf(preferences.getString("claudeModel", "").orEmpty().ifBlank { NamingProvider.CLAUDE.defaultModel }); private set
     fun useClaudeModel(id: String) {
-        claudeModel = id.trim().ifBlank { Claude.DEFAULT_MODEL }
+        claudeModel = id.trim().ifBlank { NamingProvider.CLAUDE.defaultModel }
         preferences.edit { putString("claudeModel", claudeModel) }
+    }
+    /** Which Grok model is asked; blank: [NamingProvider.GROK.defaultModel] (`grok-4.7`). */
+    var grokModel by mutableStateOf(preferences.getString("grokModel", "").orEmpty().ifBlank { NamingProvider.GROK.defaultModel }); private set
+    fun useGrokModel(id: String) {
+        grokModel = id.trim().ifBlank { NamingProvider.GROK.defaultModel }
+        preferences.edit { putString("grokModel", grokModel) }
     }
 
     // ---- the local API, for an assistant in Termux ([LocalApi])
@@ -409,19 +445,25 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun newApiTokens() { api.newTokens(); apiTokens++ }
 
     /**
-     * Asks Claude what each of [events] was and what each of its fields means; each field gets that meaning as its name (DBC
-     * style) with value names, and fields Claude says are one are merged. Fields are found again by their bits: a decode may
+     * Asks the selected model what each of [events] was and what each of its fields means; each field gets that meaning as its name (DBC
+     * style) with value names, and fields it says are one are merged. Fields are found again by their bits: a decode may
      * have run meanwhile.
      */
-    fun askClaude(events: Map<Int, List<Suggestion>>) {
-        val key = claudeKey
+    fun nameEvents(events: Map<Int, List<Suggestion>>) {
+        val key = namingKey
         if (key.isEmpty() || events.isEmpty() || asking) return
         asking = true
-        claudeStatus = "Asking Claude…"
+        val label = namingLabel
+        val modelId = namingModel
+        val provider = namingProvider
+        claudeStatus = askingStatus
         claudeJob = viewModelScope.launch {
             claudeStatus = runCatching {
                 val report = withContext(Dispatchers.Default) { eventReport(events) }
-                val answers = withContext(Dispatchers.IO) { Claude.ask(key, report, model = claudeModel) }
+                val answers = withContext(Dispatchers.IO) {
+                    val array = Naming.ask(provider, key, report, model = modelId)
+                    JSONArray(array).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+                }
                 claudeNames = claudeNames + answers.mapNotNull { a -> events[a.optInt("event")]?.get(0)?.at?.let { it to (a.optString("name") to a.optString("why")) } }
                 var named = 0
                 for (answer in answers) {
@@ -444,44 +486,50 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         named++
                     }
                 }
-                "Claude named $named fields of ${events.size} events: check them on a plot before you add them"
+                "$label named $named fields of ${events.size} events: check them on a plot before you add them"
             }.getOrElse {
                 // stopped because other data was opened: [reset] cleared everything this was about
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 // not answered: the next decode asks about them again
                 asked -= events.values.map { fields -> fields.joinToString { f -> signals.key(f) } }
-                "Claude: ${it.message ?: it.javaClass.simpleName}"
+                "$label: ${it.message ?: it.javaClass.simpleName}"
             }
             asking = false
         }
     }
 
-    /** A request to Claude about events is under way: the next decode's events wait for its answer. */
+    /** A request about events is under way: the next decode's events wait for its answer. */
     private var asking = false
     private var claudeJob: Job? = null
 
-    /** Claude's fields for bits of a message no DBC field covers, from [fillBits]: listed to tick, in a DBC only by [addFits]. */
+    /** Proposed fields for bits of a message no DBC field covers, from [fillBits]: listed to tick, in a DBC only by [addFits]. */
     var claudeFits by mutableStateOf<List<Suggestion>>(emptyList()); private set
     var fillStatus by mutableStateOf(""); private set
     var filling by mutableStateOf(false); private set
 
-    /** Asks Claude how [message]'s uncovered bits fill in. It is sent what [fillReport] sums up of this message, never the log. */
+    /** Asks the selected model how [message]'s uncovered bits fill in. It is sent what [fillReport] sums up of this message, never the log. */
     fun fillBits(message: FrameStore.Message) {
-        val key = claudeKey
+        val key = namingKey
         if (key.isEmpty() || filling) return
         filling = true
-        fillStatus = "Asking Claude…"
+        val label = namingLabel
+        val modelId = namingModel
+        val provider = namingProvider
+        fillStatus = askingStatus
         viewModelScope.launch {
             fillStatus = runCatching {
                 val p = withContext(Dispatchers.Default) { store.payloads(message) }
                 val report = withContext(Dispatchers.Default) { fillReport(message, p) }
-                val answers = withContext(Dispatchers.IO) { Claude.ask(key, report, Claude.FILL, claudeModel) }
+                val answers = withContext(Dispatchers.IO) {
+                    val array = Naming.ask(provider, key, report, Naming.FILL, modelId)
+                    JSONArray(array).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+                }
                 // other data was opened meanwhile: the answer is about frames that are gone
                 if (store.messages.getOrNull(message.index) !== message) return@runCatching ""
                 val fits = withContext(Dispatchers.Default) { fits(message, answers, p) }
                 claudeFits = claudeFits.filter { it.message !== message } + fits
-                if (fits.isEmpty()) "Claude could tell no field" else "Claude proposes ${fits.size} fields: check them on a plot, tick the ones to add"
-            }.getOrElse { "Claude: ${it.message ?: it.javaClass.simpleName}" }
+                if (fits.isEmpty()) "$label could tell no field" else "$label proposes ${fits.size} fields: check them on a plot, tick the ones to add"
+            }.getOrElse { "$label: ${it.message ?: it.javaClass.simpleName}" }
             filling = false
         }
     }
@@ -493,7 +541,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * What Claude is told about [message] (its DBC fields, each uncovered bit's flips and share of 1s, Decode's fields for it,
+     * What the model is told about [message] (its DBC fields, each uncovered bit's flips and share of 1s, Decode's fields for it,
      * named signals elsewhere that change when those bits do, the markers with its payload then).
      */
     private fun fillReport(message: FrameStore.Message, p: FrameStore.Payloads): String {
@@ -575,7 +623,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Claude's [answers] as suggestions for [message]: inside the payload (either byte order), clear of the DBC's fields and of
+     * The model's [answers] as suggestions for [message]: inside the payload (either byte order), clear of the DBC's fields and of
      * each other on every page they share, unique DBC names; low confidence where they rest on few frames or flips.
      */
     private fun fits(message: FrameStore.Message, answers: List<JSONObject>, p: FrameStore.Payloads): List<Suggestion> {
@@ -603,11 +651,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** For each event of the last decode, by its number: the rarest named signal that changed with it ([namedAt]). */
     var eventHints by mutableStateOf<Map<Int, String?>>(emptyMap()); private set
 
-    /** Events already sent to Claude, by their fields' bits: a stream's next decode doesn't ask about them again. */
+    /** Events already sent to the model, by their fields' bits: a stream's next decode doesn't ask about them again. */
     private val asked = HashSet<String>()
 
     init {
-        // after each decode, the events not asked about yet go to Claude, when a key is set
+        // after each decode, the events not asked about yet go to the selected model, when its key is set
         signals.afterDecode = {
             // what each event most likely was, worked out once per decode for the Decode screen
             eventHints = emptyMap()
@@ -618,7 +666,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (signals.events().keys.containsAll(numbers)) eventHints = found
             }
             // a batch at a time (a long answer is cut off): the rest go with the next decode, or after the answer
-            if (claudeKey.isNotEmpty() && !asking) askClaude(signals.events().filterValues { fields -> fields.joinToString { signals.key(it) } !in asked }
+            if (namingKey.isNotEmpty() && !asking) nameEvents(signals.events().filterValues { fields -> fields.joinToString { signals.key(it) } !in asked }
                 .entries.take(CLAUDE_BATCH).associate { (number, fields) -> asked += fields.joinToString { signals.key(it) }; number to fields })
         }
     }
@@ -870,7 +918,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         const val MERGED_BUS = 10
         private val PLOT_ITEM = Regex("""\b(\d{1,3}):(?:0x)?([0-9A-Fa-f]{1,8}):([A-Za-z_]\w*)""")
         private val MARK_ITEM = Regex("""@(\d+(?:\.\d+)?)(?:=([^\s,;]+))?""")
-        /** Events asked about in one request, and fields shown of each: Claude's answer has to fit. */
+        /** Events asked about in one request, and fields shown of each: the model's answer has to fit. */
         private const val CLAUDE_BATCH = 8
         private const val CLAUDE_FIELDS = 20
         /** Filling in a message's bits: the window around a change, how many changes are checked, signals and markers listed. */

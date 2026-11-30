@@ -187,7 +187,7 @@ class SignalState(
         }
     }
 
-    /** Called after each decode that worked: the app asks Claude about events it hasn't asked about. */
+    /** Called after each decode that worked: the app asks the naming model about events it hasn't asked about. */
     var afterDecode: (() -> Unit)? = null
 
     /** The events among [list] (fields that changed together once), by number: from the evidence, which a name given later keeps. */
