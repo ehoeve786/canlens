@@ -46,6 +46,7 @@ import com.ehoeve.canlens.core.FrameStore
 import com.ehoeve.canlens.core.Signal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.mutableIntStateOf
 
 /** The first SIGNAL_<n> that none of [signals] is called: a new signal never takes an existing one's name. */
 fun freeSignalName(signals: List<Signal>): String {
@@ -58,8 +59,8 @@ fun freeSignalName(signals: List<Signal>): String {
 /** The fields of the signal editor, as text while they are being typed. [original] is the name of the signal being edited, null for a new one. */
 class SignalDraft(val original: String?, from: Signal) {
     var name by mutableStateOf(from.name)
-    var start by mutableStateOf(from.start)
-    var size by mutableStateOf(from.size)
+    var start by mutableIntStateOf(from.start)
+    var size by mutableIntStateOf(from.size)
     var littleEndian by mutableStateOf(from.littleEndian)
     var signed by mutableStateOf(from.signed)
     var factor by mutableStateOf(tidy(from.factor))

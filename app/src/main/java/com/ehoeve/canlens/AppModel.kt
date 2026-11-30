@@ -801,11 +801,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** What the number the camera reads off the car's screen is ("range"). */
     var readingName: String = preferences.getString("readingName", "")!!
-        set(value) { field = value; preferences.edit().putString("readingName", value).apply() }
+        set(value) { field = value; preferences.edit { putString("readingName", value) } }
 
     /** The steps of the user's own guided test, a line each. */
     var customTest: String = preferences.getString("customTest", "")!!
-        set(value) { field = value; preferences.edit().putString("customTest", value).apply() }
+        set(value) { field = value; preferences.edit { putString("customTest", value) } }
 
     // ---- markers: in the trace, and in the recording when there is one
 
@@ -827,7 +827,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // of a reading ("range=312") the name is offered again, to be completed with the next value
             val again = AutoDecode.READING.find(note)?.let { it.groupValues[1] + "=" } ?: note
             recentNotes = (listOf(again) + (recentNotes - again)).take(8)
-            preferences.edit().putString("recentNotes", recentNotes.joinToString("\n")).apply()
+            preferences.edit { putString("recentNotes", recentNotes.joinToString("\n")) }
         }
         trace.markers += Marker(pending.time, note)
         trace.markers.sortBy { it.time }
