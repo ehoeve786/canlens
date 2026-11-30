@@ -42,6 +42,20 @@ An Android app for reverse engineering CAN buses: reads logs and live streams, d
 - **DashKit over USB**: the phone takes the place of the comma 3X on the DashKit's USB-C port. With the `canpilot-link` firmware the app gets every frame of both buses (`L,1` once a second) and the bus error counters. Older firmware only sends the few chassis-bus messages it always forwards. While it is the live source, a sheet shows its metrics, transmit counts and firmware log. Its setup page restarts it and installs new firmware over the same cable.
 - **Sending through the DashKit** (Message tab › Send; over USB while the DashKit is the live source, else over Bluetooth, which leaves the DashKit's USB port to the comma 3X and uses the pairing DashPilot made): one frame, the same frame repeated, a message's frames between marks A and B again, or each bit flipped in turn. Transmitting has to be armed. The firmware sends an id the car's own modules also send only right after the car's frame of that id, and drops the frame if no such moment comes: two senders of one id that start together can knock a module off the bus. Repeating, replaying and flipping bits are offered only while a decoded gear signal says Park, and never for messages that steer, brake, drive, restrain or carry the stalks. Sending one frame asks a second time when it is such a message, one no DBC names, or the car isn't reported in Park. Frames go out as written: counters and checksums are not updated.
 
+## Assistant API (Termux)
+
+For an assistant working in the phone's own Termux, CANLens can answer HTTP on the loopback address `[::1]:62403` (not reachable from the network). It is off until turned on in Settings (the gear at the top). Every request needs a token as `t=`:
+
+- the **read token**, in `Download/CANLens/api-token.txt` while the API is on, only looks: `/status`, `/messages?q=`, `/signals?q=`, `/values?keys=&from=&to=`, `/changed?from=&to=`, `/stats`;
+- the **full token** may also change things: `/rename` (writes to your DBC files), `/name` and `/plot`. It works only while *Allow changes* is on in Settings, and only then is it in `Download/CANLens/api-token-write.txt`.
+
+```
+curl -s "http://[::1]:62403/status?t=$(cat /sdcard/Download/CANLens/api-token.txt)"
+curl -s "http://[::1]:62403/rename?key=0:3F5:F1&name=VCFRONT_driverOut&t=$(cat /sdcard/Download/CANLens/api-token-write.txt)"
+```
+
+Any app allowed to read all of Downloads can read those files too, so leave changes off unless you use them. *Make new tokens* in Settings locks out whoever had the old ones. The tokens and the Anthropic API key (kept encrypted with a key in the Android Keystore) are left out of backups and of transfers to a new phone.
+
 ## Building
 
 `./gradlew assembleDebug` (JDK 17); debug builds are signed with the key in `app/debug.keystore`, so they install over each other. Every push builds the release APK in GitHub Actions, signed with the release key from the repository's secrets (`RELEASE_KEYSTORE_B64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`). A release build without that key fails, as the debug key is public: `-PallowDebugSignedRelease=true` asks for one signed with the debug key anyway (CI does that for a fork, which has no secrets).

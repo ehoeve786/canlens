@@ -1,6 +1,7 @@
 package com.ehoeve.canlens
 
 import android.content.ContentUris
+import androidx.core.content.edit
 import android.content.ContentValues
 import android.content.Context
 import android.os.Environment
@@ -48,6 +49,8 @@ import kotlin.concurrent.thread
 class LocalApi(private val model: AppModel, private val context: Context, private val preferences: android.content.SharedPreferences) {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var stopped = true
+    /** Counts the starts: a thread of an earlier start (turned off and on again while it waited for the port) gives up. */
+    @Volatile private var run = 0
     private var workers: ExecutorService? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -70,15 +73,18 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
     fun start() {
         if (!stopped) return
         stopped = false
+        val mine = ++run
         val pool = Executors.newFixedThreadPool(WORKERS) { r -> Thread(r, "canlens-api-request").apply { isDaemon = true } }
         workers = pool
         thread(isDaemon = true, name = "canlens-api") {
             // the screen's model of a reopened app starts before the old one lets the port go: tried again until it does
             var bound: ServerSocket? = null
-            while (bound == null && !stopped) bound = runCatching { ServerSocket(PORT, 8, InetAddress.getLoopbackAddress()) }.getOrElse { Thread.sleep(1000); null }
+            while (bound == null && !stopped && run == mine) bound = runCatching { ServerSocket(PORT, 8, InetAddress.getLoopbackAddress()) }.getOrElse { Thread.sleep(1000); null }
             val server = bound ?: return@thread
-            this.server = server
-            if (stopped) { server.close(); return@thread }
+            synchronized(this) {
+                if (stopped || run != mine) { server.close(); return@thread }
+                this.server = server
+            }
             runCatching { publishTokens() }
             while (true) {
                 val socket = try { server.accept() } catch (e: IOException) { return@thread }
@@ -125,7 +131,7 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
 
     /** Allows changes or not; the full token's file is written or taken away to match. */
     fun allowWrites(on: Boolean) {
-        preferences.edit().putBoolean(ALLOW_WRITES, on).apply()
+        preferences.edit { putBoolean(ALLOW_WRITES, on) }
         if (!stopped) thread(name = "canlens-api-files") { runCatching { publishTokens() } }
     }
 
@@ -133,7 +139,7 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
     fun newTokens(publish: Boolean = true) {
         fullToken = ApiAccess.newToken()
         readToken = ApiAccess.newToken()
-        preferences.edit().putString(FULL_TOKEN, fullToken).putString(READ_TOKEN, readToken).apply()
+        preferences.edit { putString(FULL_TOKEN, fullToken); putString(READ_TOKEN, readToken) }
         if (publish && !stopped) thread(name = "canlens-api-files") { runCatching { publishTokens() } }
     }
 
