@@ -27,18 +27,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
       # one Gradle run: tests and the release APK (the one that's used); lint has a job of its own
       - name: Test and build
-        # Signed with the release key when the repository has one in its secrets, else with the debug key.
+        # Signed with the release key when the repository has one in its secrets, else (forks) with the debug key.
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
+          # without the key (a fork's pull request has no secrets) the debug key is asked for by name: the build
+          # refuses it otherwise
+          DEBUG_SIGNED=""
           if [ -n "$RELEASE_KEYSTORE_B64" ]; then
             echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
             export RELEASE_KEYSTORE="$RUNNER_TEMP/release.jks"
+          else
+            DEBUG_SIGNED="-PallowDebugSignedRelease=true"
+            echo "::warning::No release key in this repository's secrets: the release APK is signed with the debug key"
           fi
-          ./gradlew :core:test :app:assembleRelease -PversionCode=${{ github.run_number }}
+          ./gradlew :core:test :app:assembleRelease -PversionCode=${{ github.run_number }} $DEBUG_SIGNED
           rm -f "$RUNNER_TEMP/release.jks"
           mv app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/canlens-release.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

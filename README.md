@@ -44,6 +44,6 @@ An Android app for reverse engineering CAN buses: reads logs and live streams, d
 
 ## Building
 
-`./gradlew assembleDebug` (JDK 17). Every push builds an APK in GitHub Actions; it is signed with the debug key in `app/debug.keystore`, so builds install over each other.
+`./gradlew assembleDebug` (JDK 17); debug builds are signed with the key in `app/debug.keystore`, so they install over each other. Every push builds the release APK in GitHub Actions, signed with the release key from the repository's secrets (`RELEASE_KEYSTORE_B64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`). A release build without that key fails, as the debug key is public: `-PallowDebugSignedRelease=true` asks for one signed with the debug key anyway (CI does that for a fork, which has no secrets).
 
 The code is in two modules. `core/` is plain Kotlin with no Android in it: the frame store, DBC, log formats, the filter and the analysis, covered by `./gradlew :core:test`. `app/` is the Android app: `AppModel` loads data and ties together the parts that keep their own state (`DbcState`, `TraceState`, `PlotState`, `LiveState`, `SignalState`, `SessionState`, `TxState`), and there is one file per screen.
