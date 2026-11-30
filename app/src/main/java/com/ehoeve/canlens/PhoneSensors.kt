@@ -10,7 +10,8 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.os.Looper
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.SystemClock
 import com.ehoeve.canlens.core.Dbc
 import kotlin.math.roundToInt
@@ -28,16 +29,22 @@ class PhoneSensors(private val context: Context, private val write: (id: Int, da
     private val angles = FloatArray(3)
     /** When each id was last written, in elapsed-realtime nanoseconds. */
     private val last = LongArray(PRESSURE + 1) { Long.MIN_VALUE / 2 }
+    /** Readings come in on a thread of their own: [write] takes the store's lock, which the main thread mustn't wait on. */
+    private var thread: HandlerThread? = null
 
     fun start() {
-        for (type in TYPES) sensors.getDefaultSensor(type)?.let { sensors.registerListener(this, it, PERIOD_MICROS) }
+        val readings = HandlerThread("phone-sensors").also { it.start(); thread = it }
+        val handler = Handler(readings.looper)
+        for (type in TYPES) sensors.getDefaultSensor(type)?.let { sensors.registerListener(this, it, PERIOD_MICROS, handler) }
         if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
-            runCatching { locations.requestLocationUpdates(LocationManager.GPS_PROVIDER, 100L, 0f, this, Looper.getMainLooper()) }
+            runCatching { locations.requestLocationUpdates(LocationManager.GPS_PROVIDER, 100L, 0f, this, readings.looper) }
     }
 
     fun stop() {
         sensors.unregisterListener(this)
         locations.removeUpdates(this)
+        thread?.quitSafely()
+        thread = null
     }
 
     override fun onSensorChanged(event: SensorEvent) {

@@ -81,6 +81,7 @@ class LiveState(
     private var recordedFrames = 0L
     /** Changes with every stream start and stop, so a stream that is still shutting down can't write into the next one's data. */
     @Volatile private var generation = 0
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**
      * [address] is where the comma was last, optionally with `:port` when its `can` service isn't on the default port;
@@ -217,8 +218,11 @@ class LiveState(
         val sink = FrameSink { time, bus, id, data, offset, length ->
             synchronized(store) {
                 if (mine != generation) return@FrameSink false
-                recorder?.write(bus, id, data, offset, length)
-                if (recorder != null && ++recordedFrames >= store.maxChunks * 3L * FrameStore.CAPACITY / 4) { val folder = recorder?.folder; setRecording(false); setRecording(true, folder) }
+                recorder?.let { r ->
+                    r.write(bus, id, data, offset, length)
+                    // the recorder's own thread makes the new file: nothing here waits on storage
+                    if (++recordedFrames >= store.maxChunks * 3L * FrameStore.CAPACITY / 4) { r.rollOver(); recordedFrames = 0 }
+                }
                 streamNanos = System.nanoTime()
                 // the time of day of the stream's clock: the least delayed arrival sets it
                 val wall = System.currentTimeMillis() * 1000 - time
@@ -281,19 +285,26 @@ class LiveState(
     }
 
     /**
-     * [folder]: the recording's folder when it goes on in a new file. Under the store's lock, which the stream's sink
-     * holds while it rolls over to a new file: a stop can't land between the old file's end and the new one's start.
+     * Starts or ends the recording; from the main thread. Under the store's lock, which the stream's sink holds while it
+     * writes a frame: no frame lands in a recorder that has been ended. Making and writing the files is the recorder's
+     * own thread's work; what the screen shows of them is set here, on the main thread, as they come.
      */
-    fun setRecording(on: Boolean, folder: String? = null): Unit = synchronized(store) {
+    fun setRecording(on: Boolean): Unit = synchronized(store) {
         if (on == (recorder != null)) return@synchronized
         recordedFrames = 0
         if (on) {
-            try { recorder = Recorder(context, if (source == LiveSource.COMMA) "comma" else "dashkit", folder).also { recording = it.folder + "/" + it.name; recorded = it.uri } } catch (e: Exception) { report("Recording failed: ${e.message}") }
+            lateinit var made: Recorder
+            made = Recorder(context, if (source == LiveSource.COMMA) "comma" else "dashkit",
+                onFile = { folder, name, uri -> main.post { if (recorder === made) { recording = "$folder/$name"; recorded = uri } } },
+                onEnd = { problem -> if (problem != null) main.post { if (recorder === made) { setRecording(false); report("Recording stopped: $problem") } } },
+            )
+            recorder = made
+            recording = made.folder + "/" + made.firstName
         } else {
             val old = recorder
             recorder = null; recording = null
-            // a thread of its own, not [scope]: from onCleared the scope is already cancelled, and the log's end would be lost
-            if (old != null) thread(name = "recorder-close") { runCatching { old.close() } }
+            // its thread writes what is pending and closes the file, also from onCleared, when the scope is already cancelled
+            old?.close()
         }
     }
 

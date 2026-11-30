@@ -42,6 +42,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 import java.nio.charset.Charset
+import kotlin.concurrent.thread
 
 /** The name a document shows; its URI's last part when the provider won't say (access lost, provider gone): the read that follows says why. */
 fun Context.displayName(uri: Uri): String =
@@ -101,68 +102,128 @@ class Clock {
 /**
  * Writes a live stream to `Download/CANLens/<source>/<recording>/can-log-<source>-<time>.log.zst` (source: comma or dashkit)
  * in candump format, zstd-compressed, stamped with the phone's clock. [folder] (`<source>/<recording>`) holds all of a
- * recording's files; `<recording>` is named after its first file.
+ * recording's files; `<recording>` is named after its first file, [firstName].
+ *
+ * The stream only appends lines to a buffer in memory: a thread of the recorder's own makes the files, compresses and
+ * writes, so neither the stream (which holds the store's lock while it calls [write]) nor the screen waits on storage.
+ * [onFile] is told of each file once it exists, [onEnd] (with why, when a write failed: storage full) once the last one
+ * is closed; both on that thread.
  */
-class Recorder(context: Context, source: String, folder: String? = null) : Closeable {
-    val name = "can-log-$source-" + SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date()) + ".log.zst"
-    val folder = folder ?: "$source/" + name.removeSuffix(".log.zst")
+class Recorder(
+    private val context: Context,
+    private val source: String,
+    private val onFile: (folder: String, name: String, uri: Uri) -> Unit = { _, _, _ -> },
+    private val onEnd: (problem: String?) -> Unit = {},
+) : Closeable {
     private val clock = Clock()
-    private val line = StringBuilder(160)
-    val uri: Uri
-    private val writer: Writer
+    val firstName = fileName()
+    val folder = "$source/" + firstName.removeSuffix(".log.zst")
 
-    init {
+    private val lock = Object()
+    /** Lines not written yet, and the buffer the writer has (swapped each time it takes what is pending). */
+    private var pending = StringBuilder(BUFFER_CHARS)
+    private var spare = StringBuilder(BUFFER_CHARS)
+    /** Where in [pending] the next file begins ([rollOver]); -1 when it doesn't. */
+    private var rollAt = -1
+    private var closed = false
+    @Volatile private var failed = false
+
+    init { thread(name = "recorder") { writeAll() } }
+
+    /** The time a frame written now would get. */
+    fun now() = clock.micros()
+
+    /** Adds a note at [timeMicros] (from [now]); it is read back as a marker when the log is opened. */
+    fun marker(timeMicros: Long, note: String) = add { it.appendMarker(timeMicros, note) }
+
+    /** What a device said of itself (stats, log lines), at the time it came. */
+    fun note(source: String, text: String) = add { it.appendNote(clock.micros(), source, text) }
+
+    /** A failed write (storage full) ends the recording; it never disturbs the stream. */
+    fun write(bus: Int, id: Int, data: ByteArray, offset: Int, length: Int) = add { it.appendCandump(clock.micros(), bus, id, data, offset, length) }
+
+    private inline fun add(line: (StringBuilder) -> Unit) {
+        synchronized(lock) {
+            if (closed || failed) return
+            line(pending)
+            if (pending.length >= BUFFER_CHARS) lock.notify()
+        }
+    }
+
+    /** Goes on in a new file of the same recording, from the next line on. */
+    fun rollOver() {
+        synchronized(lock) { if (!closed && rollAt < 0) { rollAt = pending.length; lock.notify() } }
+    }
+
+    /** Ends the recording: what is pending is still written, then the file is closed. Doesn't wait for that. */
+    override fun close() {
+        synchronized(lock) { closed = true; lock.notify() }
+    }
+
+    private fun writeAll() {
+        var writer: Writer? = null
+        var problem: String? = null
+        try {
+            writer = open(firstName)
+            while (true) {
+                val text: StringBuilder
+                val roll: Int
+                val done: Boolean
+                synchronized(lock) {
+                    if (!closed && rollAt < 0 && pending.length < BUFFER_CHARS) lock.wait(FLUSH_MS)
+                    text = pending
+                    pending = spare.also { it.setLength(0) }
+                    spare = text
+                    roll = rollAt
+                    rollAt = -1
+                    done = closed
+                }
+                if (roll >= 0) {
+                    writer!!.append(text, 0, roll)
+                    writer.close()
+                    writer = null
+                    writer = open(fileName())
+                    writer.append(text, roll, text.length)
+                } else writer!!.append(text)
+                if (done) break
+            }
+        } catch (e: Exception) {
+            failed = true
+            problem = e.message ?: e.javaClass.simpleName
+        } finally {
+            runCatching { writer?.close() }
+        }
+        onEnd(problem)
+    }
+
+    private fun fileName() = "can-log-$source-" + SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date()) + ".log.zst"
+
+    /** Makes [name] in the recording's folder in Downloads. */
+    private fun open(name: String): Writer {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             // octet-stream: Android keeps the .zst name instead of adding .txt
             put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CANLens/" + this@Recorder.folder)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CANLens/" + folder)
         }
-        uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Can't create $name in Downloads")
+        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Can't create $name in Downloads")
         // zstd as it is written: about a tenth of the size, and the reader takes it as it is, a cut-off end included
-        writer = try {
+        val writer = try {
             ZstdOutputStream(context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name")).bufferedWriter(Charsets.US_ASCII)
         } catch (e: Exception) {
             // no empty file left behind in Downloads
             runCatching { context.contentResolver.delete(uri, null, null) }
             throw e
         }
+        onFile(folder, name, uri)
+        return writer
     }
 
-    private var closed = false
-
-    /** The time a frame written now would get. */
-    fun now() = clock.micros()
-
-    /** Adds a note at [timeMicros] (from [now]); it is read back as a marker when the log is opened. */
-    @Synchronized
-    fun marker(timeMicros: Long, note: String) {
-        if (closed) return
-        line.setLength(0)
-        line.appendMarker(timeMicros, note)
-        try { writer.append(line) } catch (e: IOException) { closed = true }
+    private companion object {
+        /** About a quarter second of a busy stream: the writer takes it then, or every [FLUSH_MS]. */
+        const val BUFFER_CHARS = 64 * 1024
+        const val FLUSH_MS = 200L
     }
-
-    /** What a device said of itself (stats, log lines), at the time it came. */
-    @Synchronized
-    fun note(source: String, text: String) {
-        if (closed) return
-        line.setLength(0)
-        line.appendNote(clock.micros(), source, text)
-        try { writer.append(line) } catch (e: IOException) { closed = true }
-    }
-
-    /** A failed write (storage full) ends the recording; it never disturbs the stream. */
-    @Synchronized
-    fun write(bus: Int, id: Int, data: ByteArray, offset: Int, length: Int) {
-        if (closed) return
-        line.setLength(0)
-        line.appendCandump(clock.micros(), bus, id, data, offset, length)
-        try { writer.append(line) } catch (e: IOException) { closed = true }
-    }
-
-    @Synchronized
-    override fun close() { closed = true; writer.close() }
 }
 
 /**
