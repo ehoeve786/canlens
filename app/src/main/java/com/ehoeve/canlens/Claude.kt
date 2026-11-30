@@ -8,7 +8,8 @@ import javax.net.ssl.HttpsURLConnection
 
 /** Asks Claude (the Anthropic API, with the user's own key) what Decode's events were and what their fields mean, or how one message's bits fill in. */
 object Claude {
-    private const val MODEL = "claude-opus-5-5"
+    /** The model asked unless Settings names another. */
+    const val DEFAULT_MODEL = "claude-opus-5-5"
     private const val SYSTEM = "You help reverse-engineer the CAN messages of the user's car. Each event is a moment when some " +
         "undocumented fields (labelled F1, F2, ...) changed together. You get every change of each field over the whole log, and " +
         "the same for the documented signals that changed around that moment. Say what happened at the event, and for each field " +
@@ -37,8 +38,8 @@ object Claude {
         "about (it is left out), never a placeholder; [] when nothing can be told."
 
     /** Claude's answer to [report], the objects of the JSON array it answers with. Blocking: call it off the main thread. */
-    fun ask(key: String, report: String, system: String = SYSTEM): List<JSONObject> {
-        val body = JSONObject().put("model", MODEL).put("max_tokens", 16000).put("system", system)
+    fun ask(key: String, report: String, system: String = SYSTEM, model: String = DEFAULT_MODEL): List<JSONObject> {
+        val body = JSONObject().put("model", model).put("max_tokens", 16000).put("system", system)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", report)))
         val c = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpsURLConnection
         c.requestMethod = "POST"

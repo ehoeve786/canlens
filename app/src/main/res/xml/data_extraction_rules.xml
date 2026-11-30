@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later. Cloud backup is off (allowBackup="false"), but a transfer to a new phone isn't: the app's
+     preferences hold the local API's tokens and the encrypted Anthropic key, which stay on this phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="canlens.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="canlens.xml" />
+    </device-transfer>
+</data-extraction-rules>

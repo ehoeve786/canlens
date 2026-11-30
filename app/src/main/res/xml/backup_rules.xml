@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and earlier: the preferences (the local API's tokens, the encrypted Anthropic key) are never backed up. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="canlens.xml" />
+</full-backup-content>

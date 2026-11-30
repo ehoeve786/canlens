@@ -65,7 +65,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** A spoken test in the car; it records, so its markers land in the log as well. */
     val guided = GuidedTest(application, viewModelScope) { note -> addMarker(beginMarker(), note, remember = false) }
     val tx = TxState(application, store, viewModelScope, live, dbc)
-    private val api = LocalApi(this, application, preferences).also { it.start() }
+    /** Started at the end of construction, when everything it answers about exists, and only when turned on. */
+    private val api = LocalApi(this, application, preferences)
     val session = SessionState(this, application, preferences)
 
     /** The log files the open data came from, and those merged onto its timeline after them, merge by merge; a session reopens both. */
@@ -363,10 +364,48 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     var claudeNames by mutableStateOf<Map<Int, Pair<String, String>>>(emptyMap()); private set
     var claudeStatus by mutableStateOf(""); private set
-    /** The user's Anthropic API key: kept in the app's own storage (not backed up), sent only to api.anthropic.com. */
+    private val secrets = SecretStore(preferences)
+    /**
+     * The user's Anthropic API key: kept in the app's own storage encrypted with a key in the Android Keystore, left out
+     * of backups and transfers to a new phone, sent only to api.anthropic.com.
+     */
     var claudeKey: String
-        get() = preferences.getString("claudeKey", null).orEmpty()
-        set(value) { preferences.edit().putString("claudeKey", value.trim()).apply() }
+        get() = secrets.get("claudeKey")
+        set(value) { secrets.put("claudeKey", value.trim()) }
+
+    /** The car the data is from ("Tesla Model Y"), told to Claude; blank: not told. */
+    var carName by mutableStateOf(preferences.getString("carName", "").orEmpty()); private set
+    fun setCar(name: String) { carName = name.trim(); preferences.edit().putString("carName", carName).apply() }
+    /** What Claude is told first about the car, or nothing when [carName] is blank. */
+    private val carLine: String get() = carName.takeIf { it.isNotBlank() }?.let { "Car: $it. " }.orEmpty()
+
+    /** Which Claude model is asked; blank: [Claude.DEFAULT_MODEL]. */
+    var claudeModel by mutableStateOf(preferences.getString("claudeModel", "").orEmpty().ifBlank { Claude.DEFAULT_MODEL }); private set
+    fun useClaudeModel(id: String) {
+        claudeModel = id.trim().ifBlank { Claude.DEFAULT_MODEL }
+        preferences.edit().putString("claudeModel", claudeModel).apply()
+    }
+
+    // ---- the local API, for an assistant in Termux ([LocalApi])
+
+    /** Whether the local API runs: off until turned on in Settings. */
+    var apiEnabled by mutableStateOf(preferences.getBoolean(LocalApi.ENABLED, false)); private set
+    /** Whether it may change things (rename, name, plot), with the full token. */
+    var apiWrites by mutableStateOf(api.writesAllowed); private set
+    /** Goes up when the tokens are made new, for Settings to show them again. */
+    var apiTokens by mutableIntStateOf(0); private set
+    val apiReadToken: String get() = api.readToken
+    val apiFullToken: String get() = api.fullToken
+
+    fun enableApi(on: Boolean) {
+        apiEnabled = on
+        preferences.edit().putBoolean(LocalApi.ENABLED, on).apply()
+        if (on) api.start() else api.disable()
+    }
+
+    fun allowApiWrites(on: Boolean) { apiWrites = on; api.allowWrites(on) }
+
+    fun newApiTokens() { api.newTokens(); apiTokens++ }
 
     /**
      * Asks Claude what each of [events] was and what each of its fields means; each field gets that meaning as its name (DBC
@@ -381,7 +420,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         claudeJob = viewModelScope.launch {
             claudeStatus = runCatching {
                 val report = withContext(Dispatchers.Default) { eventReport(events) }
-                val answers = withContext(Dispatchers.IO) { Claude.ask(key, report) }
+                val answers = withContext(Dispatchers.IO) { Claude.ask(key, report, model = claudeModel) }
                 claudeNames = claudeNames + answers.mapNotNull { a -> events[a.optInt("event")]?.get(0)?.at?.let { it to (a.optString("name") to a.optString("why")) } }
                 var named = 0
                 for (answer in answers) {
@@ -435,7 +474,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             fillStatus = runCatching {
                 val p = withContext(Dispatchers.Default) { store.payloads(message) }
                 val report = withContext(Dispatchers.Default) { fillReport(message, p) }
-                val answers = withContext(Dispatchers.IO) { Claude.ask(key, report, Claude.FILL) }
+                val answers = withContext(Dispatchers.IO) { Claude.ask(key, report, Claude.FILL, claudeModel) }
                 // other data was opened meanwhile: the answer is about frames that are gone
                 if (store.messages.getOrNull(message.index) !== message) return@runCatching ""
                 val fits = withContext(Dispatchers.Default) { fits(message, answers, p) }
@@ -509,7 +548,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val guessed = Analysis.guessFields(store, message, p).filter { g -> g.bits.none { it < bits && covered[it] } }
         val lines = signals.fieldLines((known + decoded.map { it.signal } + guessed).map { message to it })
         val report = buildString {
-            append("Car: Tesla Model Y. Message: bus ${message.bus} 0x${hexId(message.id)} ${decoder?.name.orEmpty()}, $length bytes, ${p.size} frames, ")
+            append(carLine + "Message: bus ${message.bus} 0x${hexId(message.id)} ${decoder?.name.orEmpty()}, $length bytes, ${p.size} frames, ")
             append("%.1f Hz, %.0f s of log.\n".format(message.rate, seconds(store.lastTime - store.firstTime)))
             append("Its DBC fields (name start+size: values over the log | layout):\n")
             for ((i, s) in known.withIndex()) append("  ").append(lines[i]).append(" | ${if (s.littleEndian) "little" else "big"}-endian${if (s.signed) ", signed" else ""}${if (s.isMultiplexor) ", multiplexor" else ""}, factor ${s.factor}, offset ${s.offset}\n")
@@ -627,7 +666,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (moves[r] > 12) " (${moves[r]} changes in all)" else ""
         }
         return buildString {
-            append("Car: Tesla Model Y. Times in seconds from the log's start (%.0f s long); each line: the value at the start, then every change.\n".format(seconds(store.lastTime)))
+            append(carLine + "Times in seconds from the log's start (%.0f s long); each line: the value at the start, then every change.\n".format(seconds(store.lastTime)))
             for ((i, entry) in timed.withIndex()) {
                 val (number, fields) = entry
                 val at = fields[0].at!!
@@ -819,7 +858,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() { tx.close(); guided.close(); live.stop(); api.stop() }
 
-    init { session.restore() }
+    init {
+        session.restore()
+        // last: a request may come in at once, and reads everything above
+        if (apiEnabled) api.start()
+    }
 
     companion object {
         /** A merged recording's buses are numbered from here: bus 1 of the first merged log is bus 11. */
