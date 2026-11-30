@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -34,14 +35,13 @@ class SecretStore(private val preferences: SharedPreferences) {
     @Synchronized
     fun put(name: String, value: String) {
         cache[name] = value
-        val edit = preferences.edit()
-        if (value.isEmpty()) edit.remove(PREFIX + name).remove(name)
-        else {
-            val encrypted = runCatching { encrypt(value) }.getOrNull()
+        val encrypted = if (value.isEmpty()) null else runCatching { encrypt(value) }.getOrNull()
+        preferences.edit {
+            if (value.isEmpty()) { remove(PREFIX + name); remove(name) }
             // a phone whose keystore fails keeps it as before rather than losing it
-            if (encrypted != null) edit.putString(PREFIX + name, encrypted).remove(name) else edit.putString(name, value)
+            else if (encrypted != null) { putString(PREFIX + name, encrypted); remove(name) }
+            else putString(name, value)
         }
-        edit.apply()
     }
 
     private fun key(): SecretKey {

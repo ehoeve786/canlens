@@ -1,6 +1,7 @@
 package com.ehoeve.canlens
 
 import android.annotation.SuppressLint
+import androidx.core.content.edit
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -106,7 +107,7 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
             if (transmit == null) { state("This DashKit's firmware has no transmit service (it needs the canpilot-link build)"); close(); return }
             connected = true
             // the DashKit from now on, whatever else is paired under its name
-            preferences.edit().putString(ADDRESS, g.device.address).apply()
+            preferences.edit { putString(ADDRESS, g.device.address) }
             state("Connected over Bluetooth")
         }
 

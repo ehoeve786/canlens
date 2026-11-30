@@ -1,6 +1,7 @@
 package com.ehoeve.canlens
 
 import com.ehoeve.canlens.core.DbcMessage
+import androidx.core.content.edit
 import com.ehoeve.canlens.core.Suggestion
 import com.ehoeve.canlens.core.Signal
 import com.ehoeve.canlens.core.AutoDecode
@@ -375,7 +376,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** The car the data is from ("Tesla Model Y"), told to Claude; blank: not told. */
     var carName by mutableStateOf(preferences.getString("carName", "").orEmpty()); private set
-    fun setCar(name: String) { carName = name.trim(); preferences.edit().putString("carName", carName).apply() }
+    fun setCar(name: String) { carName = name.trim(); preferences.edit { putString("carName", carName) } }
     /** What Claude is told first about the car, or nothing when [carName] is blank. */
     private val carLine: String get() = carName.takeIf { it.isNotBlank() }?.let { "Car: $it. " }.orEmpty()
 
@@ -383,7 +384,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var claudeModel by mutableStateOf(preferences.getString("claudeModel", "").orEmpty().ifBlank { Claude.DEFAULT_MODEL }); private set
     fun useClaudeModel(id: String) {
         claudeModel = id.trim().ifBlank { Claude.DEFAULT_MODEL }
-        preferences.edit().putString("claudeModel", claudeModel).apply()
+        preferences.edit { putString("claudeModel", claudeModel) }
     }
 
     // ---- the local API, for an assistant in Termux ([LocalApi])
@@ -399,7 +400,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun enableApi(on: Boolean) {
         apiEnabled = on
-        preferences.edit().putBoolean(LocalApi.ENABLED, on).apply()
+        preferences.edit { putBoolean(LocalApi.ENABLED, on) }
         if (on) api.start() else api.disable()
     }
 

@@ -8,7 +8,7 @@
         errorLine2="                                                                     ~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/Session.kt"
-            line="174"
+            line="190"
             column="70"/>
     </issue>
 
@@ -19,7 +19,7 @@
         errorLine2="                                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/MessageList.kt"
-            line="323"
+            line="325"
             column="65"/>
     </issue>
 
@@ -49,28 +49,6 @@
     </issue>
 
     <issue
-        id="DataExtractionRules"
-        message="The attribute `android:allowBackup` is deprecated from Android 12 and higher and may be removed in future versions. Consider adding the attribute `android:dataExtractionRules` specifying an `@xml` resource which configures cloud backups and device transfers on Android 12 and higher."
-        errorLine1="        android:allowBackup=&quot;false&quot;"
-        errorLine2="                             ~~~~~">
-        <location
-            file="src/main/AndroidManifest.xml"
-            line="25"
-            column="30"/>
-    </issue>
-
-    <issue
-        id="WakelockTimeout"
-        message="Provide a timeout when requesting a wakelock with `PowerManager.Wakelock.acquire(long timeout)`. This will ensure the OS will cleanup any wakelocks that last longer than you intend, and will save your user&apos;s battery."
-        errorLine1="        if (wakeLock == null) wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, &quot;canlens:live&quot;).apply { acquire() }"
-        errorLine2="                                                                                                                                                        ~~~~~~~~~">
-        <location
-            file="src/main/java/com/ehoeve/canlens/LiveService.kt"
-            line="40"
-            column="153"/>
-    </issue>
-
-    <issue
         id="AutoboxingStateCreation"
         message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
         errorLine1="    var count by remember { mutableStateOf(0) }"
@@ -88,7 +66,7 @@
         errorLine2="                                ~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/MessageList.kt"
-            line="265"
+            line="267"
             column="33"/>
     </issue>
 
@@ -117,22 +95,11 @@
     <issue
         id="UseKtx"
         message="Use the KTX extension function `SharedPreferences.edit` instead?"
-        errorLine1="        set(value) { preferences.edit().putString(&quot;claudeKey&quot;, value.trim()).apply() }"
-        errorLine2="                     ~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/ehoeve/canlens/AppModel.kt"
-            line="369"
-            column="22"/>
-    </issue>
-
-    <issue
-        id="UseKtx"
-        message="Use the KTX extension function `SharedPreferences.edit` instead?"
         errorLine1="        set(value) { field = value; preferences.edit().putString(&quot;readingName&quot;, value).apply() }"
         errorLine2="                                    ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/AppModel.kt"
-            line="764"
+            line="804"
             column="37"/>
     </issue>
 
@@ -143,7 +110,7 @@
         errorLine2="                                    ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/AppModel.kt"
-            line="768"
+            line="808"
             column="37"/>
     </issue>
 
@@ -154,7 +121,7 @@
         errorLine2="            ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/AppModel.kt"
-            line="790"
+            line="830"
             column="13"/>
     </issue>
 
@@ -253,19 +220,8 @@
         errorLine2="        ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/LiveState.kt"
-            line="148"
+            line="149"
             column="9"/>
-    </issue>
-
-    <issue
-        id="UseKtx"
-        message="Use the KTX extension function `SharedPreferences.edit` instead?"
-        errorLine1="        .joinToString(&quot;&quot;) { &quot;%02x&quot;.format(it) }.also { preferences.edit().putString(&quot;apiToken&quot;, it).apply() }"
-        errorLine2="                                                       ~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/ehoeve/canlens/LocalApi.kt"
-            line="43"
-            column="56"/>
     </issue>
 
     <issue
@@ -275,7 +231,7 @@
         errorLine2="            ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/MessageList.kt"
-            line="322"
+            line="324"
             column="13"/>
     </issue>
 
@@ -286,7 +242,7 @@
         errorLine2="                                                                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/MessageList.kt"
-            line="323"
+            line="325"
             column="110"/>
     </issue>
 
@@ -297,7 +253,7 @@
         errorLine2="                                                     ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/Session.kt"
-            line="150"
+            line="165"
             column="54"/>
     </issue>
 
@@ -308,7 +264,7 @@
         errorLine2="        ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/Session.kt"
-            line="158"
+            line="173"
             column="9"/>
     </issue>
 
@@ -319,7 +275,7 @@
         errorLine2="            ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/Session.kt"
-            line="168"
+            line="184"
             column="13"/>
     </issue>
 
@@ -330,7 +286,7 @@
         errorLine2="                                    ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/Session.kt"
-            line="172"
+            line="188"
             column="37"/>
     </issue>
 
@@ -341,7 +297,7 @@
         errorLine2="                      ~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/com/ehoeve/canlens/Session.kt"
-            line="174"
+            line="190"
             column="23"/>
     </issue>
 
