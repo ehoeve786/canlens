@@ -1,6 +1,6 @@
 package com.ehoeve.canlens.core
 
-/** Checks the fields Claude proposes for a message's uncovered bits ("Fill in the bits with Claude"). */
+/** Checks the fields a model proposes for a message's uncovered bits ("Fill in the bits"). */
 object Fill {
     /** A fit on fewer frames of its page, or fewer flips of its bits, rests on too little: its confidence is at most [LOW]. */
     const val FEW_FRAMES = 50
@@ -49,6 +49,6 @@ object Fill {
         return true
     }
 
-    /** Claude's [claimed] confidence in 0..1 (0.5 when it gave none that is finite), at most [LOW] when it rests on [few]. */
+    /** The model's [claimed] confidence in 0..1 (0.5 when it gave none that is finite), at most [LOW] when it rests on [few]. */
     fun confidence(claimed: Double, few: Boolean) = (if (claimed.isFinite()) claimed.coerceIn(0.0, 1.0) else 0.5).let { if (few) minOf(it, LOW) else it }
 }

@@ -1,5 +1,7 @@
 package com.ehoeve.canlens
 
+import com.ehoeve.canlens.core.NamingProvider
+
 import com.ehoeve.canlens.core.AutoDecode
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -206,22 +208,26 @@ fun MarkerSheet(model: AppModel, onClose: () -> Unit) {
     }
 }
 
-/** Asks for (or changes) the Anthropic API key, then [onAsk]; [sent] says what Claude is sent. */
+/** Asks for (or changes) the selected provider's API key, then [onAsk]; [sent] says what the model is sent. */
 @Composable
-fun ClaudeKeyDialog(model: AppModel, title: String, sent: String, onClose: () -> Unit, onAsk: () -> Unit) {
-    var key by remember { mutableStateOf(model.claudeKey) }
+fun NamingKeyDialog(model: AppModel, title: String, sent: String, onClose: () -> Unit, onAsk: () -> Unit) {
+    var key by remember { mutableStateOf(model.namingKey) }
+    val label = model.namingLabel
+    val where = if (model.namingProvider == NamingProvider.GROK)
+        "an xAI API key (console.x.ai, API keys). The key stays on this phone and goes only to api.x.ai."
+    else
+        "an Anthropic API key (console.anthropic.com, API keys): a Max or Ultra plan's monthly API credits cover it once its Console organization is linked to the plan. " +
+            "The key stays on this phone and goes only to Anthropic."
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Hint("$sent It needs an Anthropic API key " +
-                    "(console.anthropic.com, API keys): a Max or Ultra plan's monthly API credits cover it once its Console organization is linked to the plan. " +
-                    "The key stays on this phone and goes only to Anthropic.")
+                Hint("$sent It needs $where")
                 OutlinedTextField(key, { key = it }, singleLine = true, label = { Text("API key") }, visualTransformation = PasswordVisualTransformation())
             }
         },
-        confirmButton = { TextButton(enabled = key.isNotBlank(), onClick = { model.claudeKey = key; onClose(); onAsk() }) { Text("Ask Claude") } },
+        confirmButton = { TextButton(enabled = key.isNotBlank(), onClick = { model.namingKey = key; onClose(); onAsk() }) { Text("Ask $label") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
     )
 }
@@ -248,8 +254,8 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
     val hints = model.eventHints
     var naming by remember { mutableStateOf<Int?>(null) }
     var keying by remember { mutableStateOf(false) }
-    if (keying) ClaudeKeyDialog(model, "Name the events with Claude", "Claude is sent what changed at each event (its fields and the named signals around it), not the log.",
-        onClose = { keying = false }) { model.askClaude(events) }
+    if (keying) NamingKeyDialog(model, "Name the events", "The model is sent what changed at each event (its fields and the named signals around it), not the log.",
+        onClose = { keying = false }) { model.nameEvents(events) }
     naming?.let { number ->
         val at = events[number]?.first()?.at
         val claude = at?.let { model.claudeNames[it] }
@@ -261,7 +267,7 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Hint("${events[number]!!.size} fields changed here and hardly ever else. Plot them to see what happened; name it and they are all listed under that name, ticked.")
                     hints[number]?.let { Hint("$it changed within half a second of them, and rarely otherwise: likely what this was. Check it on the plot.") }
-                    claude?.let { (what, why) -> Hint("Claude: $what. $why") }
+                    claude?.let { (what, why) -> Hint("${model.namingLabel}: $what. $why") }
                     OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("What happened") }, placeholder = { Text("plug in") })
                     // not something done in the car (a module's log entry, a wake-up): gone, also from later decodes
                     TextButton(onClick = { model.signals.reject(events[number]!!); naming = null }) { Text("Reject this event") }
@@ -309,11 +315,11 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
                         }
                     }) { Text("Share a report") }
                 }
-                // Claude names the events; the key is asked for the first time, and can be changed with a long press
-                if (events.isNotEmpty()) Text(if (model.claudeStatus == "Asking Claude…") "Asking Claude…" else "Name the events with Claude",
-                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp).combinedClickable(onLongClick = { keying = true }) { if (model.claudeKey.isEmpty()) keying = true else model.askClaude(events.entries.take(8).associate { it.toPair() }) },
+                // the selected model names the events; the key is asked for the first time, and can be changed with a long press
+                if (events.isNotEmpty()) Text(if (model.claudeStatus == model.askingStatus) model.askingStatus else "Name the events",
+                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp).combinedClickable(onLongClick = { keying = true }) { if (model.namingKey.isEmpty()) keying = true else model.nameEvents(events.entries.take(8).associate { it.toPair() }) },
                     color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                if (model.claudeStatus.isNotEmpty() && model.claudeStatus != "Asking Claude…") Hint(model.claudeStatus)
+                if (model.claudeStatus.isNotEmpty() && model.claudeStatus != model.askingStatus) Hint(model.claudeStatus)
                 // a live stream: decode again every 15 s as frames come in
                 if (model.live.source != LiveSource.NONE) FilterChip(selected = model.signals.keepDecoding, onClick = { model.signals.keepDecoding(!model.signals.keepDecoding) }, label = { Text("Keep decoding while streaming") })
                 (model.signals.autoStatus.ifEmpty { if (all.isEmpty()) "" else "${all.size} suggestions, ${all.size - plain} of them with a name or a check behind them" })
@@ -327,7 +333,7 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
                 }
                 if (events.isNotEmpty() || model.signals.rejectedCount > 0) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((number, fields) in events) AssistChip(onClick = { naming = number }, label = { Text("E$number · ${fields.size} fields · %.0f s".format(seconds(fields[0].at!!)) +
-                        (model.claudeNames[fields[0].at!!]?.let { " · Claude: ${it.first}" } ?: hints[number]?.let { " · $it" }).orEmpty()) })
+                        (model.claudeNames[fields[0].at!!]?.let { " · ${model.namingLabel}: ${it.first}" } ?: hints[number]?.let { " · $it" }).orEmpty()) })
                     // turned down before: they stay away until asked back
                     if (model.signals.rejectedCount > 0) AssistChip(enabled = !model.signals.decoding, onClick = { model.signals.restoreRejected() }, label = { Text("Bring back ${model.signals.rejectedCount} rejected") })
                 }

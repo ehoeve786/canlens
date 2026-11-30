@@ -129,11 +129,11 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
         }
         found
     }
-    // Claude's fields for this message, while they stay clear of the DBC's; ticked ones are added only by Add
+    // proposed fields for this message, while they stay clear of the DBC's; ticked ones are added only by Add
     val fits = model.claudeFits.filter { fit -> fit.message === message && signals.none { Fill.clash(it, fit.signal) } }
     val fitsTicked = remember(model.claudeFits) { mutableStateListOf<Suggestion>() }
     var keying by remember { mutableStateOf(false) }
-    if (keying) ClaudeKeyDialog(model, "Fill in the bits with Claude", "Claude is sent what this message's bits did (flips, Decode's fields, signals that move with them, your markers), not the log.",
+    if (keying) NamingKeyDialog(model, "Fill in the bits", "The model is sent what this message's bits did (flips, Decode's fields, signals that move with them, your markers), not the log.",
         onClose = { keying = false }) { model.fillBits(message) }
     // while a stream runs, guessing waits until asked for
     var guessWanted by remember(message) { mutableStateOf(false) }
@@ -310,8 +310,8 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (!guessing) TextButton(onClick = { guessWanted = true }) { Text("Suggest fields from how the bits flip") }
                     // the key is asked for the first time, and can be changed with a long press
-                    Text("Fill in the bits with Claude", Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                        .combinedClickable(enabled = !model.filling, onLongClick = { keying = true }) { if (model.claudeKey.isEmpty()) keying = true else model.fillBits(message) },
+                    Text(if (model.filling) model.askingStatus else "Fill in the bits", Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        .combinedClickable(enabled = !model.filling, onLongClick = { keying = true }) { if (model.namingKey.isEmpty()) keying = true else model.fillBits(message) },
                         color = if (model.filling) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 }
                 if (model.fillStatus.isNotEmpty()) Hint(model.fillStatus, Modifier.padding(horizontal = 4.dp))
@@ -319,7 +319,7 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
             }
             if (fits.isNotEmpty()) item {
                 Row(Modifier.padding(start = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SectionTitle("Claude's fields", Modifier.weight(1f))
+                    SectionTitle("Proposed fields", Modifier.weight(1f))
                     TextButton(enabled = fitsTicked.isNotEmpty(), onClick = { model.addFits(fitsTicked.toList()); fitsTicked.clear() }) { Text("Add ${fitsTicked.size} to the DBC") }
                 }
                 Hint("Nothing is added until you tick it and tap Add. Tap one to check it in the editor.", Modifier.padding(horizontal = 4.dp))
