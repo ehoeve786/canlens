@@ -53,6 +53,14 @@ android {
     }
     buildFeatures { compose = true }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,LICENSE*,NOTICE*}" } }
+    // the warnings there were when lint started to count are in the baseline; any new one fails the lint job
+    lint {
+        baseline = file("lint-baseline.xml")
+        warningsAsErrors = true
+        abortOnError = true
+        // these follow what Google and Maven publish, not this code: a new release would fail a build nobody changed
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
+    }
 }
 
 // AGP 9 compiles Kotlin itself; its JVM target follows compileOptions

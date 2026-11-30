@@ -55,10 +55,9 @@ jobs:
           retention-days: 90
 
   lint:
-    # beside the build, not in its way: it only reports, until the existing warnings are cleared
+    # beside the build: the warnings from before are in app/lint-baseline.xml, a new one fails this job
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
-    continue-on-error: true
     concurrency:
       group: lint-${{ github.ref }}
       cancel-in-progress: true
