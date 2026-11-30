@@ -6,7 +6,6 @@ import androidx.compose.ui.platform.LocalContext
 import android.provider.Settings
 import android.os.PowerManager
 import android.os.Build
-import android.net.Uri
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.Context
@@ -94,6 +93,10 @@ import com.ehoeve.canlens.core.Dbc
 import com.ehoeve.canlens.core.FrameStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.core.content.edit
+import android.annotation.SuppressLint
+import androidx.core.net.toUri
+import androidx.compose.runtime.mutableIntStateOf
 
 // ---- message list
 
@@ -264,7 +267,7 @@ private fun DbcSheet(model: AppModel, onClose: () -> Unit) {
         }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) model.dbc.open(it) }
-    var exporting by remember { mutableStateOf(-1) }
+    var exporting by remember { mutableIntStateOf(-1) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null && exporting in model.dbc.files.indices) model.dbc.export(exporting, uri)
     }
@@ -321,8 +324,8 @@ private fun LiveSheet(model: AppModel, onClose: () -> Unit) {
         start()
         val preferences = context.getSharedPreferences("canlens", Context.MODE_PRIVATE)
         if (!context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName) && !preferences.getBoolean("askedBattery", false)) {
-            preferences.edit().putBoolean("askedBattery", true).apply()
-            runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + context.packageName))) }
+            preferences.edit { putBoolean("askedBattery", true) }
+            runCatching { context.startActivity(askToIgnoreBatteryOptimizations(context.packageName)) }
         }
         onClose()
     }
@@ -479,3 +482,11 @@ fun TimeBar(model: AppModel, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * The system's "let it run in the background?" prompt for this app. Play's policy limits this request to apps whose core
+ * function needs it; CANLens records the car's bus for as long as a drive lasts with the screen off, and is not on Play.
+ */
+@SuppressLint("BatteryLife")
+private fun askToIgnoreBatteryOptimizations(packageName: String) =
+    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri())
