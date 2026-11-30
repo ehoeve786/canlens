@@ -237,6 +237,7 @@ class DashKitUsb(private val context: Context) : TxLink, Closeable {
     /** What the DashKit last reported about transmitting and its CAN controllers. */
     override val status = DashKitStatus()
     @Volatile override var armed = false
+    @Volatile override var failedWrites = 0L; private set
     private val outbox = ConcurrentLinkedQueue<ByteArray>()
 
     /**
@@ -377,10 +378,15 @@ class DashKitUsb(private val context: Context) : TxLink, Closeable {
                 val now = SystemClock.elapsedRealtime()
                 if (output != null && now - lastRequest >= 1000) {
                     connection.bulkTransfer(output, request, request.size, 100)
-                    if (armed) connection.bulkTransfer(output, arm, arm.size, 100)
+                    // a keepalive that didn't go out is a line not delivered: the firmware disarms itself two seconds on
+                    if (armed && connection.bulkTransfer(output, arm, arm.size, 100) < arm.size) failedWrites++
                     lastRequest = now
                 }
-                while (output != null) { val next = outbox.poll() ?: break; connection.bulkTransfer(output, next, next.size, 100) }
+                while (output != null) {
+                    val next = outbox.poll() ?: break
+                    // a transmit line the port didn't take is dropped: counted, so the sheet can say so
+                    if (connection.bulkTransfer(output, next, next.size, 100) < next.size) failedWrites++
+                }
                 // a short wait, so that a line to send never sits long behind a silent bus
                 val n = connection.bulkTransfer(input, chunk, chunk.size, 20)
                 if (n <= 0) {

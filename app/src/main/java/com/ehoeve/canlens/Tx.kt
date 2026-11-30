@@ -68,6 +68,8 @@ class TxState(context: Context, private val store: FrameStore, private val scope
     private var armedLink: TxLink? = null
     val linked: Boolean get() = link != null
     val status: DashKitStatus? get() = link?.status
+    /** Lines the current link couldn't hand to the DashKit. */
+    val failedWrites: Long get() = link?.failedWrites ?: 0
 
     fun connectBle() {
         ble.open()
@@ -225,6 +227,7 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
             val status = tx.status
             if (status != null && tick >= 0) {
                 Hint((if (status.armed) "DashKit armed" else "DashKit NOT armed") + (if (tx.bleRefusal != 0) " · a write was refused (${tx.bleRefusal})" else "") +
+                    (if (tx.failedWrites > 0) " · ${tx.failedWrites} lines not delivered" else "") +
                     "\nSent ${status.sent} · refused ${status.refused} · no safe moment ${status.expired}" + status.buses.withIndex().joinToString("") { (index, health) ->
                     if (health == null) "\nBus $index: no report yet" else "\nBus $index errors: transmit ${health.transmitErrors}, receive ${health.receiveErrors}" + if (health.inTrouble) " · IN TROUBLE" else ""
                 })
