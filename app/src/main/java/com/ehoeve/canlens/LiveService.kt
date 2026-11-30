@@ -25,6 +25,8 @@ class LiveService : Service() {
     private val refresh = object : Runnable {
         override fun run() {
             getSystemService(NotificationManager::class.java).notify(ID, notification())
+            // renewed while the service runs: should it ever be left behind, the lock still ends by itself
+            wakeLock?.acquire(WAKE_LOCK_MS)
             handler.postDelayed(this, 2000)
         }
     }
@@ -37,7 +39,9 @@ class LiveService : Service() {
         // location too when the phone's GPS may be read: Android stops its updates in the background otherwise
         val gps = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         startForeground(ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or (if (gps) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0))
-        if (wakeLock == null) wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "canlens:live").apply { acquire() }
+        // not counted: each acquire only moves its end on, one release ends it
+        if (wakeLock == null) wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "canlens:live").apply { setReferenceCounted(false) }
+        wakeLock?.acquire(WAKE_LOCK_MS)
         handler.removeCallbacks(refresh)
         handler.postDelayed(refresh, 2000)
         return START_NOT_STICKY
@@ -59,7 +63,7 @@ class LiveService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(refresh)
-        wakeLock?.release()
+        wakeLock?.let { if (it.isHeld) it.release() }
         super.onDestroy()
     }
 
@@ -67,6 +71,8 @@ class LiveService : Service() {
         private const val CHANNEL = "live"
         private const val ID = 1
         private const val ACTION_STOP = "stop"
+        /** The wake lock's time, renewed every 2 s while the service runs. */
+        private const val WAKE_LOCK_MS = 10 * 60 * 1000L
         /** Set by [LiveState] while a stream runs: the notification's two lines, and what its Stop button does. */
         @Volatile var title: (() -> String)? = null
         @Volatile var status: (() -> String)? = null

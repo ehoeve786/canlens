@@ -32,7 +32,8 @@ import kotlinx.coroutines.delay
 fun FirmwareSheet(model: AppModel, onClose: () -> Unit) {
     val tick by produceState(0) { while (true) { delay(500); value++ } }
     val status = model.live.dashKit?.status ?: model.live.commaDashKit
-    val lines = remember(tick, status?.logLines) { status?.log().orEmpty() }
+    // copied again only when a line came, not every tick (it holds up to 3000); the tick re-reads the counters above it
+    val lines = remember(status, if (tick >= 0) status?.logLines else null) { status?.log().orEmpty() }
     val clipboard = LocalClipboardManager.current
     val list = rememberLazyListState()
     LaunchedEffect(lines.size, status?.logLines) { if (lines.isNotEmpty()) list.scrollToItem(lines.size - 1) }
@@ -66,7 +67,8 @@ fun FirmwareSheet(model: AppModel, onClose: () -> Unit) {
 fun CommaSheet(model: AppModel, onClose: () -> Unit) {
     val tick by produceState(0) { while (true) { delay(500); value++ } }
     val status = model.live.comma
-    val lines = remember(tick, status?.logLines) { status?.log().orEmpty() }
+    // copied again only when a line came, not every tick (it holds up to 3000); the tick re-reads the counters above it
+    val lines = remember(status, if (tick >= 0) status?.logLines else null) { status?.log().orEmpty() }
     val clipboard = LocalClipboardManager.current
     val list = rememberLazyListState()
     LaunchedEffect(lines.size, status?.logLines) { if (lines.isNotEmpty()) list.scrollToItem(lines.size - 1) }
