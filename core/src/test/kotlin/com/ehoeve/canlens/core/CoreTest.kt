@@ -985,6 +985,19 @@ class CoreTest {
         assertEquals(listOf("0102", "03", "04", "05"), datas)
     }
 
+    @Test fun sendOnceAsksAgainForWhatTheAppWouldNotSendOnItsOwn() {
+        // a named, harmless message with the car in Park goes at once
+        assertNull(TxGuard.sendOnceWarning("VCLEFT_doorStatus", live = true, park = true))
+        // what steers, brakes or drives, or what no DBC names, wants a second yes even in Park
+        assertTrue(TxGuard.sendOnceWarning("DAS_control", true, true)!!.contains("steers"))
+        assertTrue(TxGuard.sendOnceWarning("ESP_brakeTorque", true, true)!!.contains("steers"))
+        assertTrue(TxGuard.sendOnceWarning(null, true, true)!!.contains("DBC"))
+        // and so does any message when the car isn't known to be in Park
+        assertTrue(TxGuard.sendOnceWarning("VCLEFT_doorStatus", true, false)!!.contains("Park"))
+        assertTrue(TxGuard.sendOnceWarning("VCLEFT_doorStatus", true, null)!!.contains("Park"))
+        assertTrue(TxGuard.sendOnceWarning("VCLEFT_doorStatus", false, true)!!.contains("live"))
+    }
+
     @Test fun transmitGates() {
         // A1, A2, A7: the bus it was seen on, 0 or 1; a DBC name, not a critical one; live and in Park
         assertNull(TxGuard.refusal(0, 0, "VCLEFT_doorStatus", live = true, park = true))

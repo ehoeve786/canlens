@@ -18,7 +18,7 @@ class MainActivity : ComponentActivity() {
         setContent { App(model) }
     }
 
-    /** Leaving the app is when the session is written down: it comes back as it was. */
+    /** Leaving the app is when the session is written down (off the main thread): it comes back as it was. */
     override fun onStop() {
         super.onStop()
         model.session.save()

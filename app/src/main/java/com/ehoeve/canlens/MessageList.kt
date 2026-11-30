@@ -105,6 +105,7 @@ fun MessageList(model: AppModel, onFind: () -> Unit, onAuto: () -> Unit, onOpen:
     var showDbcs by remember { mutableStateOf(false) }
     var showLive by remember { mutableStateOf(false) }
     var showSessions by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var openMenu by remember { mutableStateOf(false) }
     val mergeLogs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { model.mergeLogs(it) }
     var differentOnly by remember { mutableStateOf(false) }
@@ -151,7 +152,7 @@ fun MessageList(model: AppModel, onFind: () -> Unit, onAuto: () -> Unit, onOpen:
                     if (model.live.recording != null) Pill("REC", RECORDING, Color.White)
                     Spacer(Modifier.width(6.dp))
                     if (live) Pill("LIVE", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-                    Spacer(Modifier.width(12.dp))
+                    IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Settings") }
                 },
             )
         },
@@ -234,6 +235,7 @@ fun MessageList(model: AppModel, onFind: () -> Unit, onAuto: () -> Unit, onOpen:
     if (showDbcs) DbcSheet(model) { showDbcs = false }
     if (showLive) LiveSheet(model) { showLive = false }
     if (showSessions) SessionSheet(model) { showSessions = false }
+    if (showSettings) SettingsSheet(model) { showSettings = false }
 }
 
 @Composable

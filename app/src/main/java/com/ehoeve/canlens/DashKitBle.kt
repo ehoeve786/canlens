@@ -1,6 +1,7 @@
 package com.ehoeve.canlens
 
 import android.annotation.SuppressLint
+import androidx.core.content.edit
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -9,6 +10,8 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import com.ehoeve.canlens.core.DashKitLine
 import com.ehoeve.canlens.core.DashKitStatus
 import java.io.Closeable
@@ -21,13 +24,16 @@ interface TxLink {
     var armed: Boolean
     /** Queues a line of [DashKitLine]. */
     fun send(line: String)
+    /** Lines that couldn't be handed to the DashKit (the write failed or got no answer): dropped, not sent. */
+    val failedWrites: Long
 }
 
 /**
  * The DashKit's transmit service over Bluetooth LE, for when its USB port belongs to the comma 3X. The phone is
  * already bonded with the DashKit through DashPilot; this opens its own GATT client on that bond, writes transmit
  * lines and reads the status back. It subscribes to nothing and writes no filter, so DashPilot's stream is untouched.
- * Needs BLUETOOTH_CONNECT on Android 12 and later; the caller asks for it.
+ * Needs BLUETOOTH_CONNECT on Android 12 and later; the caller asks for it. The DashKit is the paired device it last
+ * connected to, by its address; the first time, the paired device named [NAME]. [onState] is called on the main thread.
  */
 @SuppressLint("MissingPermission")
 class DashKitBle(private val context: Context, private val onState: (String) -> Unit) : TxLink, Closeable {
@@ -37,13 +43,21 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
     /** The last status read as it came, and the last write the DashKit refused (GATT status), for troubleshooting. */
     @Volatile var lastRead: String? = null; private set
     @Volatile var lastRefusal = 0; private set
+    @Volatile override var failedWrites = 0L; private set
 
-    private var gatt: BluetoothGatt? = null
-    private var transmit: BluetoothGattCharacteristic? = null
-    private var control: BluetoothGattCharacteristic? = null
+    // set by Android's Bluetooth threads, read by the screen's and the stream's
+    @Volatile private var gatt: BluetoothGatt? = null
+    @Volatile private var transmit: BluetoothGattCharacteristic? = null
+    @Volatile private var control: BluetoothGattCharacteristic? = null
     /** GATT does one thing at a time: what waits its turn, and whether something is under way. */
     private val waiting = ArrayDeque<() -> Boolean>()
     private var busy = false
+    /** Counts the steps started (under [waiting]'s lock): a step's timeout only ends that step, not one after it. */
+    private var step = 0
+    private val main = Handler(Looper.getMainLooper())
+    private val preferences = context.getSharedPreferences("canlens", Context.MODE_PRIVATE)
+
+    private fun state(text: String) { main.post { onState(text) } }
     private var seconds = 0
     private var refreshed = false
 
@@ -52,12 +66,17 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
         close()
         refreshed = false
         val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
-        val device = runCatching { adapter?.bondedDevices?.firstOrNull { it.name == NAME } }.getOrNull()
+        // the one connected to before, by its address (another paired device may also be called DashKit); else by name
+        val known = preferences.getString(ADDRESS, null)
+        val device = runCatching {
+            val bonded = adapter?.bondedDevices.orEmpty()
+            bonded.firstOrNull { it.address == known } ?: bonded.firstOrNull { it.name == NAME }
+        }.getOrNull()
         if (adapter == null || !adapter.isEnabled || device == null) {
-            onState(if (adapter?.isEnabled != true) "Bluetooth is off" else "No paired DashKit. Pair it in DashPilot first.")
+            state(if (adapter?.isEnabled != true) "Bluetooth is off" else "No paired DashKit. Pair it in DashPilot first.")
             return
         }
-        onState("Connecting to the DashKit")
+        state("Connecting to the DashKit")
         gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
     }
 
@@ -74,7 +93,7 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
                 // a GATT client left open keeps one of Android's few slots, and reconnects on its own
                 runCatching { g.close() }
                 if (gatt === g) { gatt = null; transmit = null; control = null }
-                onState("The DashKit's Bluetooth link ended")
+                state("The DashKit's Bluetooth link ended")
             }
         }
 
@@ -85,9 +104,11 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
             control = g.getService(CAN_SERVICE)?.getCharacteristic(CONTROL)
             // Android remembers a paired device's services: after a firmware update, have it look again, once
             if (transmit == null && !refreshed) { refreshed = true; runCatching { g.javaClass.getMethod("refresh").invoke(g) }; g.discoverServices(); return }
-            if (transmit == null) { onState("This DashKit's firmware has no transmit service (it needs the canpilot-link build)"); close(); return }
+            if (transmit == null) { state("This DashKit's firmware has no transmit service (it needs the canpilot-link build)"); close(); return }
             connected = true
-            onState("Connected over Bluetooth")
+            // the DashKit from now on, whatever else is paired under its name
+            preferences.edit { putString(ADDRESS, g.device.address) }
+            state("Connected over Bluetooth")
         }
 
         @Suppress("DEPRECATION")
@@ -115,20 +136,39 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
 
     private fun lost() {
         connected = false; armed = false
-        synchronized(waiting) { waiting.clear(); busy = false }
+        synchronized(waiting) { waiting.clear(); busy = false; step++ }
+        main.removeCallbacksAndMessages(TIMEOUT)
     }
 
     private fun done() {
-        synchronized(waiting) { busy = false }
+        synchronized(waiting) { busy = false; step++ }
+        main.removeCallbacksAndMessages(TIMEOUT)
         next()
     }
 
     private fun next() {
         while (true) {
-            val step = synchronized(waiting) { if (busy) null else waiting.removeFirstOrNull()?.also { busy = true } } ?: return
-            if (step()) return   // its callback calls done()
+            var id = 0
+            val run = synchronized(waiting) {
+                if (busy) return
+                waiting.removeFirstOrNull()?.also { busy = true; id = ++step } ?: return
+            }
+            if (run()) {
+                // its callback calls done(); one that never comes (a link half gone) must not stop everything after it
+                main.postAtTime({ timedOut(id) }, TIMEOUT, android.os.SystemClock.uptimeMillis() + STEP_TIMEOUT_MS)
+                return
+            }
             synchronized(waiting) { busy = false }
         }
+    }
+
+    /** Step [id] got no answer in [STEP_TIMEOUT_MS]: it is given up, and the next one goes. */
+    private fun timedOut(id: Int) {
+        val stuck = synchronized(waiting) { (busy && step == id).also { if (it) { busy = false; step++ } } }
+        if (!stuck) return
+        failedWrites++
+        lastRead = "no answer from the DashKit within ${STEP_TIMEOUT_MS / 1000} s"
+        next()
     }
 
     /** [first]: ahead of everything waiting, also when the queue is full (the keepalive must not be dropped): the newest waiting step goes then. */
@@ -148,7 +188,7 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
         else {
             characteristic.writeType = if (withResponse) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             characteristic.value = bytes
-            g.writeCharacteristic(characteristic)
+            g.writeCharacteristic(characteristic).also { if (!it) failedWrites++ }
         }
     }
 
@@ -188,5 +228,11 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
         const val PING_EVERY = 15
         /** Lines waiting for the radio; more than this and the newest are dropped: Bluetooth carries a few dozen frames a second. */
         const val MAX_WAITING = 64
+        /** How long one GATT step may go unanswered before it is given up. */
+        const val STEP_TIMEOUT_MS = 2000L
+        /** The token of the steps' timeouts on [main]. */
+        val TIMEOUT = Any()
+        /** Preference: the address of the DashKit connected to last. */
+        const val ADDRESS = "dashKitBle"
     }
 }

@@ -53,6 +53,8 @@ import kotlinx.coroutines.withContext
  * Sending frames through a DashKit, on USB or over Bluetooth. The firmware decides when a frame may go on the bus (right after the car's
  * own frame of that id, or not at all); this decides whether to ask: only while armed, never once a CAN controller
  * reports trouble, and changing bits at random only in Park and never in a message that steers, brakes or drives.
+ * A single frame the user sends (Send once) is held to the same rules, but as a question: a message that steers,
+ * brakes or drives, one no DBC names, or the car not in Park asks for a second confirmation ([sendOnceWarning]).
  */
 class TxState(context: Context, private val store: FrameStore, private val scope: CoroutineScope, private val live: LiveState, private val dbc: DbcState) {
     /** Bluetooth to the DashKit, for when its USB port is the comma 3X's; what it last said about connecting. */
@@ -66,6 +68,8 @@ class TxState(context: Context, private val store: FrameStore, private val scope
     private var armedLink: TxLink? = null
     val linked: Boolean get() = link != null
     val status: DashKitStatus? get() = link?.status
+    /** Lines the current link couldn't hand to the DashKit. */
+    val failedWrites: Long get() = link?.failedWrites ?: 0
 
     fun connectBle() {
         ble.open()
@@ -162,6 +166,11 @@ class TxState(context: Context, private val store: FrameStore, private val scope
     /** A live stream is open and frames come in. */
     val streaming: Boolean get() = live.source != LiveSource.NONE && live.flowing
 
+    /** What to confirm before Send once sends a frame of [message]; null when nothing ([TxGuard.sendOnceWarning]). */
+    fun sendOnceWarning(message: FrameStore.Message): String? = TxGuard.sendOnceWarning(
+        dbc.decoder(message.bus, message.id)?.name, streaming, TxGuard.inPark(store) { dbc.decoder(it.bus, it.id) },
+    )
+
     fun refusal(message: FrameStore.Message, bus: Int): String? = TxGuard.refusal(
         kitBus(message), bus, dbc.decoder(message.bus, message.id)?.name, streaming,
         TxGuard.inPark(store) { dbc.decoder(it.bus, it.id) },
@@ -190,6 +199,8 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
     var edited by remember { mutableStateOf(false) }
     var period by remember { mutableStateOf("100") }
     var confirming by remember { mutableStateOf<String?>(null) }
+    /** Send once's frame and why it needs a second yes, while that is asked. */
+    var sending by remember { mutableStateOf<Pair<ByteArray, String>?>(null) }
     // the DashKit reports once a second: look again as often
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) tx.connectBle() }
     val tick by produceState(0) { while (true) { delay(500); value++ } }
@@ -216,6 +227,7 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
             val status = tx.status
             if (status != null && tick >= 0) {
                 Hint((if (status.armed) "DashKit armed" else "DashKit NOT armed") + (if (tx.bleRefusal != 0) " · a write was refused (${tx.bleRefusal})" else "") +
+                    (if (tx.failedWrites > 0) " · ${tx.failedWrites} lines not delivered" else "") +
                     "\nSent ${status.sent} · refused ${status.refused} · no safe moment ${status.expired}" + status.buses.withIndex().joinToString("") { (index, health) ->
                     if (health == null) "\nBus $index: no report yet" else "\nBus $index errors: transmit ${health.transmitErrors}, receive ${health.receiveErrors}" + if (health.inTrouble) " · IN TROUBLE" else ""
                 })
@@ -228,7 +240,12 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
             OutlinedTextField(shown, { hex = it; edited = true }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (following) "Data, hex: the car's latest, until you edit it" else "Data, hex") }, isError = data == null, textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = MONO))
             Hint("Sent as written: a counter or checksum in it is not updated, so a module that checks them ignores the frame. The DashKit sends an id the car also sends only right after the car's own frame, and gives up if no such moment comes.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(enabled = tx.armed && data != null, onClick = { tx.send(bus, message.id, current()) }) { Text("Send once") }
+                Button(enabled = tx.armed && data != null, onClick = {
+                    // the frame as it is at the tap; sent at once only when nothing about it wants a second yes
+                    val frame = current()
+                    val warning = tx.sendOnceWarning(message)
+                    if (warning == null) tx.send(bus, message.id, frame) else sending = frame to warning
+                }) { Text("Send once") }
                 OutlinedTextField(period, { period = it }, Modifier.width(96.dp), singleLine = true, label = { Text("ms") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 OutlinedButton(enabled = tx.armed && data != null && period.toLongOrNull() != null && refusal == null, onClick = { tx.repeatFrame(bus, message, current(), period.toLong()) }) { Text("Repeat") }
             }
@@ -237,6 +254,15 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
             if (refusal != null) Hint(refusal)
             tx.running?.let { what -> Button(onClick = { tx.stop() }, modifier = Modifier.fillMaxWidth()) { Text("Stop: $what") } }
         }
+    }
+    sending?.let { (frame, warning) ->
+        AlertDialog(
+            onDismissRequest = { sending = null },
+            title = { Text("Send this frame anyway?") },
+            text = { Text("$warning Send it only if you know what it does, with the car parked.") },
+            confirmButton = { TextButton(onClick = { tx.send(bus, message.id, frame); sending = null }) { Text("Send") } },
+            dismissButton = { TextButton(onClick = { sending = null }) { Text("Cancel") } },
+        )
     }
     confirming?.let { what ->
         AlertDialog(

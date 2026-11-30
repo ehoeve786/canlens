@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * Named workspaces. A session is which logs are open and what was set up to look at them: plots, marks, markers,
@@ -54,6 +55,12 @@ class SessionState(private val model: AppModel, private val context: Context, pr
     }
 
     private fun file(name: String) = File(folder, "$name.json")
+
+    /** Writes the sessions' files, one thing after the other, off the main thread (a save is flushed to the disk). */
+    private val writer = Executors.newSingleThreadExecutor { Thread(it, "session-writer") }
+
+    /** Waits for the writes still queued, before a session's file is read. */
+    private fun settled() { runCatching { writer.submit {}.get() } }
 
     /**
      * False while the app holds nothing of the session in use: it started without reopening it (the setting is off, or
@@ -90,14 +97,20 @@ class SessionState(private val model: AppModel, private val context: Context, pr
             .put("filter", trace.filter).put("fixed", trace.fixed)
             .put("overlay", plot.overlay).put("sharedScale", plot.sharedScale)
             .put("viewStart", plot.view.start.toDouble()).put("viewEnd", plot.view.end.toDouble())
-        runCatching { file(current).writeWhole(json.toString()) }
-        runCatching { releaseUnused() }
+        // built here, from the state on the main thread; written on [writer]
+        val text = json.toString()
+        val target = file(current)
+        val sessions = names.toList()
+        writer.execute {
+            runCatching { target.writeWhole(text) }
+            runCatching { releaseUnused(sessions) }
+        }
     }
 
     /** Gives back the lasting access to documents no session opens and no DBC is saved to (Android allows only so many). */
-    private fun releaseUnused() {
+    private fun releaseUnused(sessions: List<String>) {
         val keep = HashSet<String>()
-        for (name in names) {
+        for (name in sessions) {
             val json = runCatching { JSONObject(file(name).readText()) }.getOrNull() ?: continue
             for (key in listOf("logs", "merged")) json.optJSONArray(key)?.let { list -> for (i in 0 until list.length()) keep += list.getString(i) }
         }
@@ -135,7 +148,9 @@ class SessionState(private val model: AppModel, private val context: Context, pr
 
     fun delete(name: String) {
         if (model.busy) return
-        file(name).delete()
+        // after a save of it still queued, which would make it again
+        val gone = file(name)
+        writer.execute { gone.delete() }
         names.remove(name)
         if (name != current) return
         use(names.firstOrNull() ?: DEFAULT)
@@ -159,6 +174,7 @@ class SessionState(private val model: AppModel, private val context: Context, pr
     }
 
     private fun load(starting: Boolean) {
+        settled()
         val json = runCatching { JSONObject(file(current).readText()) }.getOrNull()
         if (json == null) { if (!starting) model.closeLogs(); return }
         fun uris(key: String) = json.optJSONArray(key)?.let { list -> List(list.length()) { Uri.parse(list.getString(it)) } }.orEmpty()

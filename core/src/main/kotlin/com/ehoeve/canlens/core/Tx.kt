@@ -138,6 +138,19 @@ object TxGuard {
         if (dashKitLayout) dataBus.takeIf { it in 0..1 } else when (dataBus) { 1 -> 1; 3 -> 0; else -> null }
 
     /**
+     * What the user has to confirm before one frame they picked or typed goes out (Send once), where [refusal] would stop
+     * the app sending on its own: a message that steers, brakes, drives, cruises, restrains or carries the stalks, one
+     * no DBC names (it could be any of those), or the car not reported in Park. Null when there is nothing to confirm.
+     */
+    fun sendOnceWarning(name: String?, live: Boolean, park: Boolean?): String? = when {
+        name == null -> "No DBC names this message: it could steer, brake or drive, and the car's modules act on it."
+        critical(name) -> "$name steers, brakes, drives, cruises, restrains or carries the stalks: one frame of it can make the car act."
+        !live -> "With no live stream the app can't tell that the car is in Park."
+        park != true -> "The car isn't reported in Park by every recent decoded gear signal: the frame may reach modules that are driving it."
+        else -> null
+    }
+
+    /**
      * Why a message's frames can't be sent by the app on its own (bits walked, a frame repeated, frames replayed);
      * null when they can: only on the DashKit bus the message was seen on ([kitBus], null if none), only a message the
      * DBC names and not a critical one, only with a live stream and the car in Park.

@@ -40,10 +40,24 @@ An Android app for reverse engineering CAN buses: reads logs and live streams, d
 
 - **comma**: the device must publish over ZeroMQ, which openpilot's `cereal/messaging/bridge` does. The app finds it on the phone's Wi-Fi or hotspot by its ZeroMQ greeting, and looks again whenever it stops answering at the address it was last found at (a hotspot hands out a new one now and then). An address can still be typed, with `:port` to override the port of the `can` service. When the comma's dashkitd serves the DashKit's chassis bus as candump lines on port 62401, it comes in as bus 3, on the comma's clock.
 - **DashKit over USB**: the phone takes the place of the comma 3X on the DashKit's USB-C port. With the `canpilot-link` firmware the app gets every frame of both buses (`L,1` once a second) and the bus error counters. Older firmware only sends the few chassis-bus messages it always forwards. While it is the live source, a sheet shows its metrics, transmit counts and firmware log. Its setup page restarts it and installs new firmware over the same cable.
-- **Sending through the DashKit** (Message tab › Send; over USB while the DashKit is the live source, else over Bluetooth, which leaves the DashKit's USB port to the comma 3X and uses the pairing DashPilot made): one frame, the same frame repeated, a message's frames between marks A and B again, or each bit flipped in turn. Transmitting has to be armed. The firmware sends an id the car's own modules also send only right after the car's frame of that id, and drops the frame if no such moment comes: two senders of one id that start together can knock a module off the bus. Flipping bits is offered only while a decoded gear signal says Park, and never for messages that steer, brake, drive, restrain or carry the stalks. Frames go out as written: counters and checksums are not updated.
+- **Sending through the DashKit** (Message tab › Send; over USB while the DashKit is the live source, else over Bluetooth, which leaves the DashKit's USB port to the comma 3X and uses the pairing DashPilot made): one frame, the same frame repeated, a message's frames between marks A and B again, or each bit flipped in turn. Transmitting has to be armed. The firmware sends an id the car's own modules also send only right after the car's frame of that id, and drops the frame if no such moment comes: two senders of one id that start together can knock a module off the bus. Repeating, replaying and flipping bits are offered only while a decoded gear signal says Park, and never for messages that steer, brake, drive, restrain or carry the stalks. Sending one frame asks a second time when it is such a message, one no DBC names, or the car isn't reported in Park. Frames go out as written: counters and checksums are not updated.
+
+## Assistant API (Termux)
+
+For an assistant working in the phone's own Termux, CANLens can answer HTTP on the loopback address `[::1]:62403` (not reachable from the network). It is off until turned on in Settings (the gear at the top). Every request needs a token as `t=`:
+
+- the **read token**, in `Download/CANLens/api-token.txt` while the API is on, only looks: `/status`, `/messages?q=`, `/signals?q=`, `/values?keys=&from=&to=`, `/changed?from=&to=`, `/stats`;
+- the **full token** may also change things: `/rename` (writes to your DBC files), `/name` and `/plot`. It works only while *Allow changes* is on in Settings, and only then is it in `Download/CANLens/api-token-write.txt`.
+
+```
+curl -s "http://[::1]:62403/status?t=$(cat /sdcard/Download/CANLens/api-token.txt)"
+curl -s "http://[::1]:62403/rename?key=0:3F5:F1&name=VCFRONT_driverOut&t=$(cat /sdcard/Download/CANLens/api-token-write.txt)"
+```
+
+Any app allowed to read all of Downloads can read those files too, so leave changes off unless you use them. *Make new tokens* in Settings locks out whoever had the old ones. The tokens and the Anthropic API key (kept encrypted with a key in the Android Keystore) are left out of backups and of transfers to a new phone.
 
 ## Building
 
-`./gradlew assembleDebug` (JDK 17). Every push builds an APK in GitHub Actions; it is signed with the debug key in `app/debug.keystore`, so builds install over each other.
+`./gradlew assembleDebug` (JDK 17); debug builds are signed with the key in `app/debug.keystore`, so they install over each other. Every push builds the release APK in GitHub Actions, signed with the release key from the repository's secrets (`RELEASE_KEYSTORE_B64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`). A release build without that key fails, as the debug key is public: `-PallowDebugSignedRelease=true` asks for one signed with the debug key anyway (CI does that for a fork, which has no secrets).
 
 The code is in two modules. `core/` is plain Kotlin with no Android in it: the frame store, DBC, log formats, the filter and the analysis, covered by `./gradlew :core:test`. `app/` is the Android app: `AppModel` loads data and ties together the parts that keep their own state (`DbcState`, `TraceState`, `PlotState`, `LiveState`, `SignalState`, `SessionState`, `TxState`), and there is one file per screen.

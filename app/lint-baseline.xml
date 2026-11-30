@@ -1,0 +1,326 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 9.5.1" type="baseline" client="gradle" dependencies="false" name="AGP (9.5.1)" variant="all" version="9.5.1">
+
+    <issue
+        id="ApplySharedPref"
+        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
+        errorLine1="        if (starting) preferences.edit().putBoolean(RESTORING, true).commit()"
+        errorLine2="                                                                     ~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/Session.kt"
+            line="190"
+            column="70"/>
+    </issue>
+
+    <issue
+        id="BatteryLife"
+        message="Use of `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` violates the Play Store Content Policy regarding acceptable use cases, as described in https://developer.android.com/training/monitoring-device-state/doze-standby.html"
+        errorLine1="            runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse(&quot;package:&quot; + context.packageName))) }"
+        errorLine2="                                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/MessageList.kt"
+            line="325"
+            column="65"/>
+    </issue>
+
+    <issue
+        id="Aligned16KB"
+        message="The native library `x86_64/libzstd-jni-1.5.6-3.so` (from `com.github.luben:zstd-jni:1.5.6-3`) is not 16 KB aligned"
+        errorLine1="zstd-jni = { group = &quot;com.github.luben&quot;, name = &quot;zstd-jni&quot;, version.ref = &quot;zstd&quot; }"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="../gradle/libs.versions.toml"
+            line="24"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="Aligned16KB"
+        message="The native library `x86_64/libzstd-jni-1.5.6-3.so` (from `com.github.luben:zstd-jni:1.5.6-3`) is not 16 KB aligned">
+        <location
+            file="$GRADLE_USER_HOME/caches/9.9.2/transforms/da889923d25ebfb4fd0925cf6b9e9c43/transformed/zstd-jni-1.5.6-3/jni/x86_64/libzstd-jni-1.5.6-3.so"/>
+    </issue>
+
+    <issue
+        id="Aligned16KB"
+        message="The native library `x86_64/libzstd-jni-1.5.6-3.so` (from `com.github.luben:zstd-jni:1.5.6-3`) is not 16 KB aligned">
+        <location
+            file="$GRADLE_USER_HOME/caches/9.9.2/transforms/da889923d25ebfb4fd0925cf6b9e9c43/transformed/zstd-jni-1.5.6-3/jni/x86_64/libzstd-jni-1.5.6-3.so"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var count by remember { mutableStateOf(0) }"
+        errorLine2="                            ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/CameraReader.kt"
+            line="93"
+            column="29"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var exporting by remember { mutableStateOf(-1) }"
+        errorLine2="                                ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/MessageList.kt"
+            line="267"
+            column="33"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var start by mutableStateOf(from.start)"
+        errorLine2="                 ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/SignalEditor.kt"
+            line="61"
+            column="18"/>
+    </issue>
+
+    <issue
+        id="AutoboxingStateCreation"
+        message="Prefer `mutableIntStateOf` instead of `mutableStateOf`"
+        errorLine1="    var size by mutableStateOf(from.size)"
+        errorLine2="                ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/SignalEditor.kt"
+            line="62"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        set(value) { field = value; preferences.edit().putString(&quot;readingName&quot;, value).apply() }"
+        errorLine2="                                    ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/AppModel.kt"
+            line="804"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        set(value) { field = value; preferences.edit().putString(&quot;customTest&quot;, value).apply() }"
+        errorLine2="                                    ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/AppModel.kt"
+            line="808"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            preferences.edit().putString(&quot;recentNotes&quot;, recentNotes.joinToString(&quot;\n&quot;)).apply()"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/AppModel.kt"
+            line="830"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        preferences.edit().putInt(busKey(old.dbc.name), bus).apply()"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/DbcState.kt"
+            line="144"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            preferences.edit().remove(&quot;uri:$name&quot;).remove(&quot;seen:$name&quot;).apply()"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/DbcState.kt"
+            line="154"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="                if (changed) { preferences.edit().remove(&quot;uri:$name&quot;).remove(&quot;seen:$name&quot;).apply(); uri = outside(name) }"
+        errorLine2="                               ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/DbcState.kt"
+            line="312"
+            column="32"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="                preferences.edit().putString(&quot;seen:$name&quot;, fingerprint(bytes)).apply()"
+        errorLine2="                ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/DbcState.kt"
+            line="314"
+            column="17"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="                if (lost) preferences.edit().remove(&quot;uri:$name&quot;).remove(&quot;seen:$name&quot;).apply()"
+        errorLine2="                          ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/DbcState.kt"
+            line="320"
+            column="27"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="    }) ?: throw IOException(&quot;can&apos;t create it in Downloads&quot;)).also { preferences.edit().putString(&quot;uri:$name&quot;, it.toString()).apply() }"
+        errorLine2="                                                                    ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/DbcState.kt"
+            line="365"
+            column="69"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        set(value) { phoneSensorsState.value = value; preferences.edit().putBoolean(&quot;phoneSensors&quot;, value).apply() }"
+        errorLine2="                                                      ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/LiveState.kt"
+            line="55"
+            column="55"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        preferences.edit().remove(&quot;wifiKey&quot;).remove(&quot;wifiSsid&quot;).remove(&quot;dashKitWifi&quot;).apply()"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/LiveState.kt"
+            line="59"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        preferences.edit().putString(&quot;comma&quot;, saved).apply()"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/LiveState.kt"
+            line="149"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            preferences.edit().putBoolean(&quot;askedBattery&quot;, true).apply()"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/MessageList.kt"
+            line="324"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="            runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse(&quot;package:&quot; + context.packageName))) }"
+        errorLine2="                                                                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/MessageList.kt"
+            line="325"
+            column="110"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="    fun setReopen(on: Boolean) { reopenAtStart = on; preferences.edit().putBoolean(&quot;reopenAtStart&quot;, on).apply() }"
+        errorLine2="                                                     ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/Session.kt"
+            line="165"
+            column="54"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        preferences.edit().putString(&quot;session&quot;, name).apply()"
+        errorLine2="        ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/Session.kt"
+            line="173"
+            column="9"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="            preferences.edit().putBoolean(RESTORING, false).apply()"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/Session.kt"
+            line="184"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        val settle = { apply(json); preferences.edit().putBoolean(RESTORING, false).apply() }"
+        errorLine2="                                    ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/Session.kt"
+            line="188"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="        if (starting) preferences.edit().putBoolean(RESTORING, true).commit()"
+        errorLine2="                      ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/Session.kt"
+            line="190"
+            column="23"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="    private fun saveRejected() { rejectedCount = rejected.size; preferences.edit().putStringSet(&quot;rejected&quot;, rejected.toHashSet()).apply() }"
+        errorLine2="                                                                ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/SignalState.kt"
+            line="63"
+            column="65"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `SharedPreferences.edit` instead?"
+        errorLine1="    private fun saveFilters() = preferences.edit().putString(&quot;filters&quot;, recentFilters.joinToString(&quot;\n&quot;)).apply()"
+        errorLine2="                                ~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/com/ehoeve/canlens/TraceState.kt"
+            line="47"
+            column="33"/>
+    </issue>
+
+</issues>

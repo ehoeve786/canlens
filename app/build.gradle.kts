@@ -38,7 +38,8 @@ android {
 
     buildTypes {
         debug { signingConfig = signingConfigs.getByName("debug") }
-        // with the release key when there is one; without it (a local build, a fork) with the debug key as before
+        // with the release key when there is one; without it only when asked for (-PallowDebugSignedRelease=true: a
+        // fork's CI, a test of R8), as anyone can sign with the debug key and its APK would install over the real one
         release {
             signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
             // R8: unused code and resources out, the rest shortened. Debug builds stay as they are.
@@ -53,6 +54,25 @@ android {
     }
     buildFeatures { compose = true }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,LICENSE*,NOTICE*}" } }
+    // the warnings there were when lint started to count are in the baseline; any new one fails the lint job
+    lint {
+        baseline = file("lint-baseline.xml")
+        warningsAsErrors = true
+        abortOnError = true
+        // these follow what Google and Maven publish, not this code: a new release would fail a build nobody changed
+        disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
+    }
+}
+
+// A release APK signed with the debug key only when asked for: the key is in the repository, so anyone could sign an
+// update for it. Debug builds are not affected.
+if (providers.environmentVariable("RELEASE_KEYSTORE").orNull == null &&
+    !providers.gradleProperty("allowDebugSignedRelease").map { it.toBoolean() }.getOrElse(false)) {
+    tasks.matching { it.name == "packageRelease" || it.name == "signReleaseBundle" }.configureEach {
+        doFirst {
+            throw GradleException("No release key (RELEASE_KEYSTORE): a release build signed with the debug key needs -PallowDebugSignedRelease=true")
+        }
+    }
 }
 
 // AGP 9 compiles Kotlin itself; its JVM target follows compileOptions

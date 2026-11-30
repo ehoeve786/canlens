@@ -1,10 +1,14 @@
 package com.ehoeve.canlens
 
 import android.content.ContentUris
+import androidx.core.content.edit
 import android.content.ContentValues
 import android.content.Context
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
+import com.ehoeve.canlens.core.ApiAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -12,16 +16,20 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.URLDecoder
-import java.security.MessageDigest
-import java.security.SecureRandom
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 /**
  * What is open in CANLens, for an assistant working through the owner's own Termux (PocketPilot's termux_run):
- * HTTP on the loopback address, which on Android is [::1]:[PORT] (IPv6), nothing reachable from the network, answered only with the token CANLens keeps in
- * `Download/CANLens/api-token.txt` (an app can't reach another's Unix socket, so the token stands in for who asks:
- * apps that may read Downloads could read the logs there anyway). With curl:
+ * HTTP on the loopback address, which on Android is [::1]:[PORT] (IPv6), nothing reachable from the network. Off until
+ * turned on in Settings. Two tokens (an app can't reach another's Unix socket, so a token stands in for who asks):
+ * the read token, in `Download/CANLens/api-token.txt`, only looks; the full token may also change things ([ApiAccess.WRITES]:
+ * rename, name, plot), only while Settings allows changes, and only then is it written to `Download/CANLens/api-token-write.txt`.
+ * Apps that may read all of Downloads can read both files, so changes stay off unless wanted; Settings makes new tokens.
+ * With curl:
  * `curl -s "http://[::1]:62403/status?t=$(cat /sdcard/Download/CANLens/api-token.txt)"`.
  * GET only; JSON back; times in seconds of the timeline.
  *
@@ -30,69 +38,141 @@ import kotlin.concurrent.thread
  * - /signals?q=: signals (DBC ones, then Decode's suggestions) whose name, message name or id holds q
  * - /values?keys=bus:id:signal,…&from=&to=: each signal's value at the start and at every change (2000 at most)
  * - /changed?from=&to=: the rarely-changing named signals that changed in that stretch, rarest first
- * - /plot?list=: a plot list (`bus:id:signal`, `@seconds=note`), plotted and marked on the screen
  * - /stats: the comma's and the DashKit's stats and latest log lines, when streaming from them
+ *
+ * With the full token (`t=$(cat /sdcard/Download/CANLens/api-token-write.txt)`):
+ * - /plot?list=: a plot list (`bus:id:signal`, `@seconds=note`), plotted and marked on the screen
  * - /rename?key=bus:id:signal&name=VCSEC_driverPresent[&values=1:IN,0:OUT]: renames one signal, a DBC's or one of
  *   Decode's suggestions, with value names if given; /rename?message=bus:id&name=UNK_26D renames a message
  * - /name?event=1&name=driver out: names an event's fields as the DBCs do (VCFRONT_driverOut), as its chip in Decode does
  */
-class LocalApi(private val model: AppModel, private val context: Context, preferences: android.content.SharedPreferences) {
+class LocalApi(private val model: AppModel, private val context: Context, private val preferences: android.content.SharedPreferences) {
     @Volatile private var server: ServerSocket? = null
-    @Volatile private var stopped = false
-    private val token = preferences.getString("apiToken", null) ?: ByteArray(16).also { SecureRandom().nextBytes(it) }
-        .joinToString("") { "%02x".format(it) }.also { preferences.edit().putString("apiToken", it).apply() }
+    @Volatile private var stopped = true
+    /** Counts the starts: a thread of an earlier start (turned off and on again while it waited for the port) gives up. */
+    @Volatile private var run = 0
+    private var workers: ExecutorService? = null
+    private val main = Handler(Looper.getMainLooper())
 
+    /** The token that may also change things, and the one that only looks. */
+    @Volatile var fullToken = ""; private set
+    @Volatile var readToken = ""; private set
+
+    init {
+        val full = preferences.getString(FULL_TOKEN, null)
+        val read = preferences.getString(READ_TOKEN, null)
+        // before there was a read token the full one was in Downloads for any app with access to it: not that one again
+        if (full == null || read == null) newTokens(publish = false) else { fullToken = full; readToken = read }
+    }
+
+    /** Whether changes ([ApiAccess.WRITES]) are allowed through the API, with the full token. */
+    val writesAllowed: Boolean get() = preferences.getBoolean(ALLOW_WRITES, false)
+
+    /** Starts answering, if not already. */
+    @Synchronized
     fun start() {
+        if (!stopped) return
+        stopped = false
+        val mine = ++run
+        val pool = Executors.newFixedThreadPool(WORKERS) { r -> Thread(r, "canlens-api-request").apply { isDaemon = true } }
+        workers = pool
         thread(isDaemon = true, name = "canlens-api") {
             // the screen's model of a reopened app starts before the old one lets the port go: tried again until it does
             var bound: ServerSocket? = null
-            while (bound == null && !stopped) bound = runCatching { ServerSocket(PORT, 8, InetAddress.getLoopbackAddress()) }.getOrElse { Thread.sleep(1000); null }
+            while (bound == null && !stopped && run == mine) bound = runCatching { ServerSocket(PORT, 8, InetAddress.getLoopbackAddress()) }.getOrElse { Thread.sleep(1000); null }
             val server = bound ?: return@thread
-            this.server = server
-            if (stopped) { server.close(); return@thread }
-            runCatching { publishToken() }
+            synchronized(this) {
+                if (stopped || run != mine) { server.close(); return@thread }
+                this.server = server
+            }
+            runCatching { publishTokens() }
             while (true) {
                 val socket = try { server.accept() } catch (e: IOException) { return@thread }
-                runCatching {
-                    socket.use {
-                        it.soTimeout = 5000
-                        val (code, body) = try {
-                            val target = requestLine(it.inputStream)
-                            val given = Regex("[?&]t=([0-9a-f]+)").find(target)?.groupValues?.get(1).orEmpty()
-                            if (!MessageDigest.isEqual(given.toByteArray(), token.toByteArray())) 403 to JSONObject().put("error", "wrong or missing t= token").toString()
-                            else 200 to answer(target)
-                        } catch (e: Exception) {
-                            400 to JSONObject().put("error", e.message ?: e.javaClass.simpleName).toString()
-                        }
-                        val bytes = body.toByteArray()
-                        it.outputStream.write("HTTP/1.0 $code ${if (code == 200) "OK" else "Error"}\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray() + bytes)
-                        it.outputStream.flush()
-                    }
-                }
+                // a client that says nothing holds one worker for [TIMEOUT_MS], not the whole API
+                try { pool.execute { serve(socket) } } catch (e: Exception) { runCatching { socket.close() } }
             }
         }
     }
 
-    /** Frees the port for the next model (the app reopened). */
-    fun stop() { stopped = true; runCatching { server?.close() } }
+    private fun serve(socket: Socket) {
+        runCatching {
+            socket.use {
+                it.soTimeout = TIMEOUT_MS
+                val (code, body) = try {
+                    val target = requestLine(it.inputStream)
+                    val given = Regex("[?&]t=([0-9a-f]+)").find(target)?.groupValues?.get(1).orEmpty()
+                    val refusal = ApiAccess.refusal(target.substringBefore('?'), ApiAccess.level(given, fullToken, readToken), writesAllowed)
+                    if (refusal != null) 403 to JSONObject().put("error", refusal).toString()
+                    else 200 to answer(target)
+                } catch (e: Exception) {
+                    400 to JSONObject().put("error", e.message ?: e.javaClass.simpleName).toString()
+                }
+                val bytes = body.toByteArray()
+                it.outputStream.write("HTTP/1.0 $code ${if (code == 200) "OK" else "Error"}\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray() + bytes)
+                it.outputStream.flush()
+            }
+        }
+    }
 
-    /** Writes the token to `Download/CANLens/api-token.txt`, over the app's own copy when it has one. */
-    private fun publishToken() {
+    /** Frees the port for the next model (the app reopened), or when the API is turned off. */
+    @Synchronized
+    fun stop() {
+        stopped = true
+        runCatching { server?.close() }
+        server = null
+        workers?.shutdownNow(); workers = null
+    }
+
+    /** Turned off in Settings: stops, and takes both token files out of Downloads. */
+    fun disable() {
+        stop()
+        thread(name = "canlens-api-files") { runCatching { unpublish(READ_FILE); unpublish(WRITE_FILE) } }
+    }
+
+    /** Allows changes or not; the full token's file is written or taken away to match. */
+    fun allowWrites(on: Boolean) {
+        preferences.edit { putBoolean(ALLOW_WRITES, on) }
+        if (!stopped) thread(name = "canlens-api-files") { runCatching { publishTokens() } }
+    }
+
+    /** New tokens for both: whoever had the old ones has nothing. [publish]: into Downloads, while the API runs. */
+    fun newTokens(publish: Boolean = true) {
+        fullToken = ApiAccess.newToken()
+        readToken = ApiAccess.newToken()
+        preferences.edit { putString(FULL_TOKEN, fullToken); putString(READ_TOKEN, readToken) }
+        if (publish && !stopped) thread(name = "canlens-api-files") { runCatching { publishTokens() } }
+    }
+
+    /** The read token always, the full token only while changes are allowed (else its file goes). */
+    private fun publishTokens() {
+        publish(READ_FILE, readToken)
+        if (writesAllowed) publish(WRITE_FILE, fullToken) else unpublish(WRITE_FILE)
+    }
+
+    private fun find(name: String) = context.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID),
+        "${MediaStore.Downloads.RELATIVE_PATH} = ? AND ${MediaStore.Downloads.DISPLAY_NAME} = ?", arrayOf(FOLDER, name), null)
+        ?.use { if (it.moveToFirst()) ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, it.getLong(0)) else null }
+
+    /** Writes [text] to `Download/CANLens/<name>`, over the app's own copy when it has one. */
+    private fun publish(name: String, text: String) {
         val resolver = context.contentResolver
-        val folder = Environment.DIRECTORY_DOWNLOADS + "/CANLens/"
-        val existing = resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads._ID),
-            "${MediaStore.Downloads.RELATIVE_PATH} = ? AND ${MediaStore.Downloads.DISPLAY_NAME} = ?", arrayOf(folder, TOKEN_FILE), null)
-            ?.use { if (it.moveToFirst()) ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, it.getLong(0)) else null }
+        val existing = find(name)
         val uri = existing ?: resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, TOKEN_FILE); put(MediaStore.Downloads.MIME_TYPE, "text/plain"); put(MediaStore.Downloads.RELATIVE_PATH, folder)
+            put(MediaStore.Downloads.DISPLAY_NAME, name); put(MediaStore.Downloads.MIME_TYPE, "text/plain"); put(MediaStore.Downloads.RELATIVE_PATH, FOLDER)
         }) ?: return
         // an earlier install's file isn't this one's to write over, and MediaStore names the new one "api-token (1).txt"
-        if (existing == null && context.displayName(uri) != TOKEN_FILE) {
+        if (existing == null && context.displayName(uri) != name) {
             resolver.delete(uri, null, null)
-            model.status = "Delete Download/CANLens/$TOKEN_FILE (an earlier install's) and reopen CANLens: the API's new token can't be written over it"
+            main.post { model.status = "Delete Download/CANLens/$name (an earlier install's) and reopen CANLens: the API's new token can't be written over it" }
             return
         }
-        resolver.openOutputStream(uri, "wt")?.use { it.write(token.toByteArray()) }
+        resolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) }
+    }
+
+    /** Takes the app's own `Download/CANLens/<name>` away, if it is there. */
+    private fun unpublish(name: String) {
+        val uri = find(name) ?: return
+        runCatching { context.contentResolver.delete(uri, null, null) }
     }
 
     /** The request's target ("/values?keys=…"), from its first line, 8 KB at most. */
@@ -197,7 +277,17 @@ class LocalApi(private val model: AppModel, private val context: Context, prefer
 
     companion object {
         const val PORT = 62403
-        private const val TOKEN_FILE = "api-token.txt"
+        /** Where the token files go, and their names: the read token's, and the full one's (only while changes are allowed). */
+        private val FOLDER = Environment.DIRECTORY_DOWNLOADS + "/CANLens/"
+        const val READ_FILE = "api-token.txt"
+        const val WRITE_FILE = "api-token-write.txt"
+        /** Preferences: whether the API runs, whether it may change things, and the two tokens. */
+        const val ENABLED = "apiEnabled"
+        private const val ALLOW_WRITES = "apiWrites"
+        private const val FULL_TOKEN = "apiToken"
+        private const val READ_TOKEN = "apiReadToken"
+        private const val WORKERS = 4
+        private const val TIMEOUT_MS = 5000
         private const val LIMIT = 500
         private const val POINTS = 2000
         private const val LOG_LINES = 100
