@@ -51,6 +51,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text as SeenText
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import androidx.compose.runtime.mutableIntStateOf
 
 private tailrec fun Context.lifecycleOwner(): LifecycleOwner? = this as? LifecycleOwner ?: (this as? ContextWrapper)?.baseContext?.lifecycleOwner()
 
@@ -90,7 +91,7 @@ fun CameraReader(model: AppModel, onClose: () -> Unit) {
     var name by remember { mutableStateOf(model.readingName) }
     var seen by remember { mutableStateOf("") }
     var noting by remember { mutableStateOf(false) }
-    var count by remember { mutableStateOf(0) }
+    var count by remember { mutableIntStateOf(0) }
     val clean = name.trim().replace("=", "")
     // the analyzer outlives recompositions: it reads what the user has set now
     val current by rememberUpdatedState(if (noting && clean.isNotEmpty()) clean else null)

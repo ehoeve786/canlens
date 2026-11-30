@@ -40,6 +40,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
+import androidx.core.content.edit
 
 /**
  * Named workspaces. A session is which logs are open and what was set up to look at them: plots, marks, markers,
@@ -162,7 +163,7 @@ class SessionState(private val model: AppModel, private val context: Context, pr
     var reopenAtStart by mutableStateOf(preferences.getBoolean("reopenAtStart", true))
         private set
 
-    fun setReopen(on: Boolean) { reopenAtStart = on; preferences.edit().putBoolean("reopenAtStart", on).apply() }
+    fun setReopen(on: Boolean) { reopenAtStart = on; preferences.edit { putBoolean("reopenAtStart", on) } }
 
     /** At the start of the app: the session it was left in. */
     fun restore() { if (reopenAtStart) load(true) else holding = false }
@@ -170,7 +171,7 @@ class SessionState(private val model: AppModel, private val context: Context, pr
     private fun use(name: String) {
         holding = true
         current = name
-        preferences.edit().putString("session", name).apply()
+        preferences.edit { putString("session", name) }
     }
 
     private fun load(starting: Boolean) {
@@ -181,13 +182,14 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         val logs = uris("logs")
         // a log that crashed the app while it was reopened at the start is not tried again
         if (starting && preferences.getBoolean(RESTORING, false)) {
-            preferences.edit().putBoolean(RESTORING, false).apply()
+            preferences.edit { putBoolean(RESTORING, false) }
             holding = false
             return
         }
-        val settle = { apply(json); preferences.edit().putBoolean(RESTORING, false).apply() }
+        val settle = { apply(json); preferences.edit { putBoolean(RESTORING, false) } }
         if (logs.isEmpty()) { if (!starting) model.closeLogs(); settle(); return }
-        if (starting) preferences.edit().putBoolean(RESTORING, true).commit()
+        // written before the logs are opened, not later: if opening one crashes the app, the next start must see it
+        if (starting) preferences.edit(commit = true) { putBoolean(RESTORING, true) }
         val merged = uris("merged")
         val from = if (json.isNull("from")) null else json.optLong("from")
         // each merge again on its own, for its own buses and clock shift; a session from before has them as one

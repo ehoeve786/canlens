@@ -26,6 +26,7 @@ import java.net.InetAddress
 import kotlin.concurrent.thread
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import androidx.core.content.edit
 
 enum class LiveSource { NONE, COMMA, DASHKIT }
 
@@ -52,11 +53,11 @@ class LiveState(
     private val phoneSensorsState = mutableStateOf(preferences.getBoolean("phoneSensors", true))
     var phoneSensors: Boolean
         get() = phoneSensorsState.value
-        set(value) { phoneSensorsState.value = value; preferences.edit().putBoolean("phoneSensors", value).apply() }
+        set(value) { phoneSensorsState.value = value; preferences.edit { putBoolean("phoneSensors", value) } }
 
     init {
         // left by the DashKit's Wi-Fi link, which its firmware no longer has: the install key, the hotspot's name, its address
-        preferences.edit().remove("wifiKey").remove("wifiSsid").remove("dashKitWifi").apply()
+        preferences.edit { remove("wifiKey"); remove("wifiSsid"); remove("dashKitWifi") }
     }
 
     /** The last recording of the stream that is, or was last, running: what a session can reopen of it. */
@@ -146,7 +147,7 @@ class LiveState(
         known.remove(found); known.add(0, found)
         if (known.size > 3) known.removeAt(3)
         val saved = if (port == CommaStream.cerealPort("can")) found else "$found:$port"
-        preferences.edit().putString("comma", saved).apply()
+        preferences.edit { putString("comma", saved) }
         scope.launch { commaAddress = saved; report("Found the comma at $found") }
         return found
     }

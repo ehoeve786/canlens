@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.core.content.edit
 
 /** A moment at which the user knows what a signal's value was. */
 class FindPoint(val time: Int) { var value by mutableStateOf("") }
@@ -60,7 +61,7 @@ class SignalState(
     var rejectedCount by mutableIntStateOf(rejected.size); private set
     /** What identifies a suggestion across decodes: its message and its bits. */
     fun key(s: Suggestion) = "${s.message.bus}:${s.message.id}:${s.signal.start}:${s.signal.size}:${s.signal.muxValue}"
-    private fun saveRejected() { rejectedCount = rejected.size; preferences.edit().putStringSet("rejected", rejected.toHashSet()).apply() }
+    private fun saveRejected() { rejectedCount = rejected.size; preferences.edit { putStringSet("rejected", rejected.toHashSet()) } }
 
     fun restoreRejected() { rejected.clear(); saveRejected(); decodeEverything() }
 
