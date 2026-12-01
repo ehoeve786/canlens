@@ -22,7 +22,7 @@ class ApiAccessTest {
     }
 
     @Test fun theReadTokenOnlyLooks() {
-        for (path in listOf("/status", "/messages", "/signals", "/values", "/changed", "/stats")) {
+        for (path in listOf("/status", "/messages", "/signals", "/values", "/changed", "/stats", "/list")) {
             assertNull(path, ApiAccess.refusal(path, ApiAccess.Level.READ, writesAllowed = false))
             assertNull(path, ApiAccess.refusal(path, ApiAccess.Level.FULL, writesAllowed = false))
         }

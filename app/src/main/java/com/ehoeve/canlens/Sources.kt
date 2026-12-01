@@ -69,7 +69,12 @@ fun File.writeWhole(text: String, charset: Charset = Charsets.UTF_8) {
 
 /** The file's content, decompressed if it is zstd (rlog.zst), bzip2 (rlog.bz2) or gzip. */
 fun Context.openDecompressed(uri: Uri): InputStream {
-    val raw = BufferedInputStream(contentResolver.openInputStream(uri) ?: throw IOException("Can't open ${displayName(uri)}"), 1 shl 16)
+    // file:// only when All files access let the API open a path under Download/CANLens as a File
+    val stream = if (uri.scheme == "file") {
+        val path = uri.path ?: throw IOException("Can't open ${displayName(uri)}")
+        java.io.FileInputStream(path)
+    } else contentResolver.openInputStream(uri) ?: throw IOException("Can't open ${displayName(uri)}")
+    val raw = BufferedInputStream(stream, 1 shl 16)
     // the decompressors read a header at once: one that throws leaves [raw] for us to close
     return try {
         raw.mark(4)

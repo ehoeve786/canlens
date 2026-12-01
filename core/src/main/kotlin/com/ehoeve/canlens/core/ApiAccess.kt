@@ -5,14 +5,14 @@ import java.security.SecureRandom
 
 /**
  * Who may do what through the app's local API, by the token a request gives: the read token only looks (status,
- * messages, signals, values, changes, stats), the full token may also change things ([WRITES]), and only while the
+ * messages, signals, values, changes, stats, list), the full token may also change things ([WRITES]), and only while the
  * user allows changes at all.
  */
 object ApiAccess {
     enum class Level { NONE, READ, FULL }
 
-    /** The requests that change something: a DBC file (rename, name) or what the screen shows (plot). */
-    val WRITES = setOf("/rename", "/name", "/plot")
+    /** The requests that change something: a DBC file (rename, name), what the screen shows (plot), or which log is open. */
+    val WRITES = setOf("/rename", "/name", "/plot", "/open")
 
     /** The access [given] grants; tokens are compared in constant time. An empty token grants nothing. */
     fun level(given: String, full: String, read: String): Level = when {
