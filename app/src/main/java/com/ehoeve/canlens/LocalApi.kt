@@ -9,8 +9,14 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import com.ehoeve.canlens.core.ApiAccess
+import com.ehoeve.canlens.core.ApiLogPath
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import android.net.Uri
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -27,7 +33,7 @@ import kotlin.concurrent.thread
  * HTTP on the loopback address, which on Android is [::1]:[PORT] (IPv6), nothing reachable from the network. Off until
  * turned on in Settings. Two tokens (an app can't reach another's Unix socket, so a token stands in for who asks):
  * the read token, in `Download/CANLens/api-token.txt`, only looks; the full token may also change things ([ApiAccess.WRITES]:
- * rename, name, plot), only while Settings allows changes, and only then is it written to `Download/CANLens/api-token-write.txt`.
+ * rename, name, plot, open), only while Settings allows changes, and only then is it written to `Download/CANLens/api-token-write.txt`.
  * Apps that may read all of Downloads can read both files, so changes stay off unless wanted; Settings makes new tokens.
  * With curl:
  * `curl -s "http://[::1]:62403/status?t=$(cat /sdcard/Download/CANLens/api-token.txt)"`.
@@ -39,12 +45,14 @@ import kotlin.concurrent.thread
  * - /values?keys=bus:id:signal,…&from=&to=: each signal's value at the start and at every change (2000 at most)
  * - /changed?from=&to=: the rarely-changing named signals that changed in that stretch, rarest first
  * - /stats: the comma's and the DashKit's stats and latest log lines, when streaming from them
+ * - /list?q=: log files under Download/CANLens the app can see (MediaStore; also the folder tree when All files access is on)
  *
  * With the full token (`t=$(cat /sdcard/Download/CANLens/api-token-write.txt)`):
  * - /plot?list=: a plot list (`bus:id:signal`, `@seconds=note`), plotted and marked on the screen
  * - /rename?key=bus:id:signal&name=VCSEC_driverPresent[&values=1:IN,0:OUT]: renames one signal, a DBC's or one of
  *   Decode's suggestions, with value names if given; /rename?message=bus:id&name=UNK_26D renames a message
  * - /name?event=1&name=driver out: names an event's fields as the DBCs do (VCFRONT_driverOut), as its chip in Decode does
+ * - /open?path=: opens one log (or every log under a folder) under Download/CANLens; paths=a,b opens several. Waits until loaded.
  */
 class LocalApi(private val model: AppModel, private val context: Context, private val preferences: android.content.SharedPreferences) {
     @Volatile private var server: ServerSocket? = null
@@ -271,8 +279,136 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
                 .put("dashkit", (model.live.commaDashKit ?: model.tx.status)?.let { d ->
                     JSONObject().put("build", d.build).put("metrics", d.metrics?.let { JSONArray(it.toList()) } ?: JSONObject.NULL).put("log", JSONArray(d.log().takeLast(LOG_LINES)))
                 } ?: JSONObject.NULL)
-            else -> throw IOException("unknown path $path: /status /messages /signals /values /changed /plot /stats /name /rename")
+            "/list" -> listLogs(query["q"].orEmpty())
+            "/open" -> openLogs(query["paths"] ?: query["path"] ?: throw IOException("path= or paths= under Download/CANLens wanted"))
+            else -> throw IOException("unknown path $path: /status /messages /signals /values /changed /list /plot /stats /name /rename /open")
         }.toString()
+    }
+
+    /** Log files under Download/CANLens: MediaStore rows the app can see, and the folder tree when All files access is on. */
+    private fun listLogs(q: String): JSONArray {
+        val needle = q.lowercase()
+        val byPath = linkedMapOf<String, JSONObject>()
+        fun put(relative: String, size: Long?, modifiedSec: Long?) {
+            if (!ApiLogPath.isListedRelative(relative)) return
+            if (needle.isNotEmpty() && needle !in relative.lowercase()) return
+            byPath.putIfAbsent(relative, JSONObject().put("path", relative)
+                .put("size", size ?: JSONObject.NULL)
+                .put("modified", modifiedSec ?: JSONObject.NULL))
+        }
+        context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(
+                MediaStore.Downloads.DISPLAY_NAME,
+                MediaStore.Downloads.RELATIVE_PATH,
+                MediaStore.Downloads.SIZE,
+                MediaStore.Downloads.DATE_MODIFIED,
+            ),
+            "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+            arrayOf("${ApiLogPath.ROOT}/%"),
+            null,
+        )?.use { rows ->
+            val nameAt = rows.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
+            val pathAt = rows.getColumnIndexOrThrow(MediaStore.Downloads.RELATIVE_PATH)
+            val sizeAt = rows.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
+            val modAt = rows.getColumnIndexOrThrow(MediaStore.Downloads.DATE_MODIFIED)
+            while (rows.moveToNext()) {
+                val folder = rows.getString(pathAt)?.replace("\\", "/") ?: continue
+                if (!folder.startsWith("${ApiLogPath.ROOT}/")) continue
+                val name = rows.getString(nameAt) ?: continue
+                val relative = (folder.removePrefix("${ApiLogPath.ROOT}/").trimEnd('/') + "/" + name).trimStart('/')
+                put(relative, rows.getLong(sizeAt).takeIf { !rows.isNull(sizeAt) }, rows.getLong(modAt).takeIf { !rows.isNull(modAt) })
+            }
+        }
+        if (Environment.isExternalStorageManager()) {
+            val root = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CANLens")
+            if (root.isDirectory) {
+                root.walkTopDown().maxDepth(8).forEach { file ->
+                    if (!file.isFile) return@forEach
+                    val relative = file.relativeTo(root).path.replace("\\", "/")
+                    put(relative, file.length(), file.lastModified() / 1000)
+                }
+            }
+        }
+        return JSONArray(byPath.values.sortedBy { it.getString("path") }.take(LIST_LIMIT))
+    }
+
+    /**
+     * Opens [raw] (one relative path, or comma-separated paths) under Download/CANLens. A path that names a folder
+     * opens every log file under it. Waits until [AppModel.openLogs] finishes.
+     */
+    private fun openLogs(raw: String): JSONObject {
+        val parts = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) throw IOException("path= or paths= under Download/CANLens wanted")
+        val relativeFiles = parts.flatMap { expandPath(it) }.distinct()
+        if (relativeFiles.isEmpty()) throw IOException("no log files matched under Download/CANLens")
+        val uris = relativeFiles.map { resolveUri(it) }
+        val done = CompletableDeferred<Unit>()
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                if (model.busy) throw IOException("busy: a load is already in progress")
+                model.openLogs(uris) { done.complete(Unit) }
+            }
+            withTimeout(OPEN_TIMEOUT_MS) { done.await() }
+        }
+        return JSONObject()
+            .put("paths", JSONArray(relativeFiles))
+            .put("frames", model.store.frameCount)
+            .put("messages", model.store.messages.size)
+            .put("start", seconds(model.store.firstTime))
+            .put("end", seconds(model.store.lastTime))
+            .put("status", model.status)
+    }
+
+    /** One file, or every listed log under a folder path. */
+    private fun expandPath(raw: String): List<String> {
+        val relative = ApiLogPath.normalize(raw)
+        if (relative.isEmpty()) throw IOException("path= must name a file or folder under Download/CANLens")
+        // a concrete file
+        if (ApiLogPath.isLogName(relative.substringAfterLast('/')) && canResolve(relative)) return listOf(relative)
+        // a folder (or recording directory): every log under it
+        val prefix = relative.trimEnd('/') + "/"
+        val under = listedRelativePaths().filter { it.startsWith(prefix) }
+        if (under.isNotEmpty()) return under
+        if (canResolve(relative)) return listOf(relative)
+        val hint = if (Environment.isExternalStorageManager()) "not found"
+        else "not found (grant All files access in Android Settings › Apps › CANLens to open Termux-copied files; CANLens recordings are visible either way)"
+        throw IOException("$relative: $hint")
+    }
+
+    private fun listedRelativePaths(): List<String> {
+        val out = linkedSetOf<String>()
+        val rows = listLogs("")
+        for (i in 0 until rows.length()) out += rows.getJSONObject(i).getString("path")
+        return out.toList()
+    }
+
+    private fun canResolve(relative: String): Boolean = runCatching { resolveUri(relative); true }.getOrDefault(false)
+
+    /** MediaStore URI when the app can see the file; else a file:// URI when All files access is on. */
+    private fun resolveUri(relative: String): Uri {
+        val normalized = ApiLogPath.normalize(relative)
+        if (!ApiLogPath.isListedRelative(normalized)) throw IOException("$normalized: not a log file")
+        findLog(normalized)?.let { return it }
+        if (Environment.isExternalStorageManager()) {
+            val file = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CANLens/$normalized")
+            if (file.isFile) return Uri.fromFile(file)
+        }
+        val hint = if (Environment.isExternalStorageManager()) "not found"
+        else "not readable (grant All files access, or open it once in the app)"
+        throw IOException("$normalized: $hint")
+    }
+
+    /** The app's MediaStore row for [relative] under Download/CANLens, if any. */
+    private fun findLog(relative: String): Uri? {
+        val (folder, name) = runCatching { ApiLogPath.mediaStoreLocation(relative) }.getOrNull() ?: return null
+        return context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Downloads._ID),
+            "${MediaStore.Downloads.RELATIVE_PATH} = ? AND ${MediaStore.Downloads.DISPLAY_NAME} = ?",
+            arrayOf(folder, name),
+            null,
+        )?.use { if (it.moveToFirst()) ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, it.getLong(0)) else null }
     }
 
     companion object {
@@ -289,7 +425,10 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
         private const val WORKERS = 4
         private const val TIMEOUT_MS = 5000
         private const val LIMIT = 500
+        private const val LIST_LIMIT = 500
         private const val POINTS = 2000
         private const val LOG_LINES = 100
+        /** Large rlogs can take minutes; Termux curl should use a matching --max-time. */
+        private const val OPEN_TIMEOUT_MS = 10 * 60 * 1000L
     }
 }

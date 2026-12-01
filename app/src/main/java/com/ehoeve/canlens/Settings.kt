@@ -83,7 +83,7 @@ fun SettingsSheet(model: AppModel, onClose: () -> Unit) {
                 "Download/CANLens/${LocalApi.READ_FILE} while this is on. Any app allowed to read all of Downloads can read it too.")
             if (model.apiEnabled) {
                 Row(Modifier.fillMaxWidth().toggleable(model.apiWrites, role = Role.Switch) { model.allowApiWrites(it) }, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Allow changes (rename, name, plot)", Modifier.weight(1f))
+                    Text("Allow changes (rename, name, plot, open)", Modifier.weight(1f))
                     Switch(model.apiWrites, null)
                 }
                 Hint(if (model.apiWrites) "Changes need the full token, in Download/CANLens/${LocalApi.WRITE_FILE} while this is on. Renames are written to your DBC files."

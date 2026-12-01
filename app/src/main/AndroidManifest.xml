@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- optional: /list and /open can read Termux-copied logs under Download/CANLens when the user grants All files access -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- a live stream and its recording keep going in the background (LiveService) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
