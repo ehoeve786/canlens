@@ -311,7 +311,7 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
                     if (!guessing) TextButton(onClick = { guessWanted = true }) { Text("Suggest fields from how the bits flip") }
                     // the key is asked for the first time, and can be changed with a long press
                     Text(if (model.filling) model.askingStatus else "Fill in the bits", Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                        .combinedClickable(enabled = !model.filling, onLongClick = { keying = true }) { if (model.namingKey.isEmpty()) keying = true else model.fillBits(message) },
+                        .combinedClickable(enabled = !model.filling, onLongClick = { keying = true }) { if (!model.hasNamingKey) keying = true else model.fillBits(message) },
                         color = if (model.filling) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 }
                 if (model.fillStatus.isNotEmpty()) Hint(model.fillStatus, Modifier.padding(horizontal = 4.dp))

@@ -20,6 +20,8 @@ import com.ehoeve.canlens.core.Analysis
 import org.json.JSONArray
 import org.json.JSONObject
 import com.ehoeve.canlens.core.Naming
+import com.ehoeve.canlens.core.NamingCredential
+import com.ehoeve.canlens.core.NamingEndpoint
 import com.ehoeve.canlens.core.NamingProvider
 import com.ehoeve.canlens.core.BitSummary
 import com.ehoeve.canlens.core.Export
@@ -33,6 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.UUID
 
 /**
  * The open data and what ties the parts together: loading logs, and resetting every part when other data comes.
@@ -369,20 +372,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var claudeNames by mutableStateOf<Map<Int, Pair<String, String>>>(emptyMap()); private set
     var claudeStatus by mutableStateOf(""); private set
     private val secrets = SecretStore(preferences)
-    /**
-     * The user's Anthropic API key: kept in the app's own storage encrypted with a key in the Android Keystore, left out
-     * of backups and transfers to a new phone, sent only to api.anthropic.com.
-     */
-    var claudeKey: String
-        get() = secrets.get("claudeKey")
-        set(value) { secrets.put("claudeKey", value.trim()) }
-    /**
-     * The user's xAI API key, kept the same way as [claudeKey], sent only to api.x.ai. A separate key so a Claude
-     * key already on the phone is left alone when Grok is used.
-     */
-    var grokKey: String
-        get() = secrets.get("grokKey")
-        set(value) { secrets.put("grokKey", value.trim()) }
 
     /** The car the data is from ("Tesla Model Y"), told to the model; blank: not told. */
     var carName by mutableStateOf(preferences.getString("carName", "").orEmpty()); private set
@@ -391,37 +380,120 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val carLine: String get() = carName.takeIf { it.isNotBlank() }?.let { "Car: $it. " }.orEmpty()
 
     /**
-     * Claude or Grok: which service is asked to name events and fill in bits. Claude is the default, so a phone
-     * already using Anthropic is unchanged until Grok is chosen in Settings.
+     * Ordered naming fallback chain (Gemini / OpenRouter / Mistral / Claude / Grok / Custom).
+     * Each entry's API key is encrypted in [secrets] as `namingKey:<id>`; the chain JSON has no secrets.
+     * Migrates a pre-chain Claude/Grok key once (Claude first when it had a key).
      */
-    var namingProvider by mutableStateOf(
-        preferences.getString("namingProvider", null)?.let { runCatching { NamingProvider.valueOf(it) }.getOrNull() } ?: NamingProvider.CLAUDE,
-    ); private set
-    fun useNamingProvider(provider: NamingProvider) {
-        namingProvider = provider
-        preferences.edit { putString("namingProvider", provider.name) }
-    }
-    val namingLabel: String get() = namingProvider.label
-    /** The selected provider's key or model; blank model: that provider's default. */
-    var namingKey: String
-        get() = if (namingProvider == NamingProvider.GROK) grokKey else claudeKey
-        set(value) { if (namingProvider == NamingProvider.GROK) grokKey = value else claudeKey = value }
-    val namingModel: String get() = if (namingProvider == NamingProvider.GROK) grokModel else claudeModel
-    fun useNamingModel(id: String) { if (namingProvider == NamingProvider.GROK) useGrokModel(id) else useClaudeModel(id) }
-    val askingStatus: String get() = "Asking ${namingProvider.label}…"
+    var namingChain by mutableStateOf(loadNamingChain()); private set
+    /** id → available-at epoch ms; in memory only (credits/auth cool until process restart). */
+    private var namingCooldowns: Map<String, Long> = emptyMap()
 
-    /** Which Claude model is asked; blank: [NamingProvider.CLAUDE.defaultModel]. */
-    var claudeModel by mutableStateOf(preferences.getString("claudeModel", "").orEmpty().ifBlank { NamingProvider.CLAUDE.defaultModel }); private set
-    fun useClaudeModel(id: String) {
-        claudeModel = id.trim().ifBlank { NamingProvider.CLAUDE.defaultModel }
-        preferences.edit { putString("claudeModel", claudeModel) }
+    private fun loadNamingChain(): List<NamingEndpoint> {
+        val stored = preferences.getString("namingChain", null)
+        if (stored != null) return Naming.decodeChain(stored)
+        // one-time migration from the single Claude/Grok settings
+        val migrated = ArrayList<NamingEndpoint>()
+        fun take(legacyKey: String, provider: NamingProvider, modelPref: String) {
+            val key = secrets.get(legacyKey)
+            if (key.isEmpty()) return
+            val id = UUID.randomUUID().toString()
+            val model = preferences.getString(modelPref, "").orEmpty()
+            migrated += NamingEndpoint(id, provider, model)
+            secrets.put(secretName(id), key)
+            secrets.put(legacyKey, "")
+        }
+        take("claudeKey", NamingProvider.CLAUDE, "claudeModel")
+        take("grokKey", NamingProvider.GROK, "grokModel")
+        saveNamingChain(migrated)
+        preferences.edit {
+            remove("namingProvider"); remove("claudeModel"); remove("grokModel")
+        }
+        return migrated
     }
-    /** Which Grok model is asked; blank: [NamingProvider.GROK.defaultModel] (`grok-4.7`). */
-    var grokModel by mutableStateOf(preferences.getString("grokModel", "").orEmpty().ifBlank { NamingProvider.GROK.defaultModel }); private set
-    fun useGrokModel(id: String) {
-        grokModel = id.trim().ifBlank { NamingProvider.GROK.defaultModel }
-        preferences.edit { putString("grokModel", grokModel) }
+
+    private fun saveNamingChain(entries: List<NamingEndpoint>) {
+        preferences.edit { putString("namingChain", Naming.encodeChain(entries)) }
     }
+
+    private fun secretName(id: String) = "namingKey:$id"
+
+    fun entryKey(id: String): String = secrets.get(secretName(id))
+    fun setEntryKey(id: String, value: String) { secrets.put(secretName(id), value.trim()) }
+
+    fun addNamingEntry(provider: NamingProvider, model: String = "", baseUrl: String = "", key: String = ""): NamingEndpoint {
+        val entry = NamingEndpoint(UUID.randomUUID().toString(), provider, model, baseUrl)
+        namingChain = namingChain + entry
+        saveNamingChain(namingChain)
+        if (key.isNotBlank()) setEntryKey(entry.id, key)
+        return entry
+    }
+
+    fun updateNamingEntry(id: String, model: String? = null, baseUrl: String? = null) {
+        namingChain = namingChain.map { e ->
+            if (e.id != id) e
+            else e.copy(
+                model = model ?: e.model,
+                baseUrl = baseUrl ?: e.baseUrl,
+            )
+        }
+        saveNamingChain(namingChain)
+    }
+
+    fun removeNamingEntry(id: String) {
+        namingChain = namingChain.filterNot { it.id == id }
+        saveNamingChain(namingChain)
+        setEntryKey(id, "")
+        namingCooldowns = namingCooldowns - id
+    }
+
+    fun moveNamingEntry(id: String, delta: Int) {
+        val i = namingChain.indexOfFirst { it.id == id }
+        if (i < 0) return
+        val j = (i + delta).coerceIn(0, namingChain.lastIndex)
+        if (i == j) return
+        val list = namingChain.toMutableList()
+        val item = list.removeAt(i)
+        list.add(j, item)
+        namingChain = list
+        saveNamingChain(namingChain)
+    }
+
+    /** True when at least one chain entry has a key (and Custom has a base URL + model). */
+    val hasNamingKey: Boolean get() = namingCredentials().isNotEmpty()
+
+    /** Compatibility for the key dialog / long-press: first keyed entry, or empty. */
+    var namingKey: String
+        get() = namingChain.firstOrNull { entryKey(it.id).isNotEmpty() }?.let { entryKey(it.id) }.orEmpty()
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed.isEmpty()) return
+            val target = namingChain.firstOrNull { entryKey(it.id).isEmpty() } ?: namingChain.firstOrNull()
+            if (target != null) setEntryKey(target.id, trimmed)
+            else addNamingEntry(NamingProvider.GEMINI, key = trimmed)
+        }
+
+    val namingLabel: String
+        get() = namingChain.firstOrNull { entryKey(it.id).isNotEmpty() }?.displayLabel() ?: "AI"
+    val askingStatus: String get() = "Asking…"
+
+    private fun namingCredentials(): List<NamingCredential> =
+        namingChain.mapNotNull { e ->
+            val key = entryKey(e.id)
+            if (key.isEmpty()) return@mapNotNull null
+            if (e.provider == NamingProvider.CUSTOM && e.resolvedBaseUrl().isBlank()) return@mapNotNull null
+            if (e.resolvedModel().isEmpty()) return@mapNotNull null
+            NamingCredential(e, key)
+        }
+
+    /** Runs the fallback chain; updates cooldowns; returns (jsonArray, statusNote). */
+    private fun askNaming(system: String, report: String): Pair<String, String> {
+        val entries = namingCredentials()
+        if (entries.isEmpty()) throw IOException("no API key in the naming chain")
+        val (outcome, cool) = Naming.askChain(entries, system, report, System.currentTimeMillis(), namingCooldowns)
+        namingCooldowns = cool
+        return outcome.array to outcome.statusNote()
+    }
+
 
     // ---- the local API, for an assistant in Termux ([LocalApi])
 
@@ -450,20 +522,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * have run meanwhile.
      */
     fun nameEvents(events: Map<Int, List<Suggestion>>) {
-        val key = namingKey
-        if (key.isEmpty() || events.isEmpty() || asking) return
+        if (!hasNamingKey || events.isEmpty() || asking) return
         asking = true
-        val label = namingLabel
-        val modelId = namingModel
-        val provider = namingProvider
         claudeStatus = askingStatus
         claudeJob = viewModelScope.launch {
             claudeStatus = runCatching {
                 val report = withContext(Dispatchers.Default) { eventReport(events) }
-                val answers = withContext(Dispatchers.IO) {
-                    val array = Naming.ask(provider, key, report, model = modelId)
-                    JSONArray(array).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
-                }
+                val (array, note) = withContext(Dispatchers.IO) { askNaming(Naming.EVENTS, report) }
+                val answers = JSONArray(array).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
                 claudeNames = claudeNames + answers.mapNotNull { a -> events[a.optInt("event")]?.get(0)?.at?.let { it to (a.optString("name") to a.optString("why")) } }
                 var named = 0
                 for (answer in answers) {
@@ -486,13 +552,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         named++
                     }
                 }
-                "$label named $named fields of ${events.size} events: check them on a plot before you add them"
+                "$note named $named fields of ${events.size} events: check them on a plot before you add them"
             }.getOrElse {
                 // stopped because other data was opened: [reset] cleared everything this was about
                 if (it is kotlinx.coroutines.CancellationException) throw it
                 // not answered: the next decode asks about them again
                 asked -= events.values.map { fields -> fields.joinToString { f -> signals.key(f) } }
-                "$label: ${it.message ?: it.javaClass.simpleName}"
+                "Naming: ${it.message ?: it.javaClass.simpleName}"
             }
             asking = false
         }
@@ -509,27 +575,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Asks the selected model how [message]'s uncovered bits fill in. It is sent what [fillReport] sums up of this message, never the log. */
     fun fillBits(message: FrameStore.Message) {
-        val key = namingKey
-        if (key.isEmpty() || filling) return
+        if (!hasNamingKey || filling) return
         filling = true
-        val label = namingLabel
-        val modelId = namingModel
-        val provider = namingProvider
         fillStatus = askingStatus
         viewModelScope.launch {
             fillStatus = runCatching {
                 val p = withContext(Dispatchers.Default) { store.payloads(message) }
                 val report = withContext(Dispatchers.Default) { fillReport(message, p) }
-                val answers = withContext(Dispatchers.IO) {
-                    val array = Naming.ask(provider, key, report, Naming.FILL, modelId)
-                    JSONArray(array).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
-                }
+                val (array, note) = withContext(Dispatchers.IO) { askNaming(Naming.FILL, report) }
+                val answers = JSONArray(array).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
                 // other data was opened meanwhile: the answer is about frames that are gone
                 if (store.messages.getOrNull(message.index) !== message) return@runCatching ""
                 val fits = withContext(Dispatchers.Default) { fits(message, answers, p) }
                 claudeFits = claudeFits.filter { it.message !== message } + fits
-                if (fits.isEmpty()) "$label could tell no field" else "$label proposes ${fits.size} fields: check them on a plot, tick the ones to add"
-            }.getOrElse { "$label: ${it.message ?: it.javaClass.simpleName}" }
+                if (fits.isEmpty()) "$note could tell no field" else "$note proposes ${fits.size} fields: check them on a plot, tick the ones to add"
+            }.getOrElse { "Naming: ${it.message ?: it.javaClass.simpleName}" }
             filling = false
         }
     }
@@ -666,7 +726,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (signals.events().keys.containsAll(numbers)) eventHints = found
             }
             // a batch at a time (a long answer is cut off): the rest go with the next decode, or after the answer
-            if (namingKey.isNotEmpty() && !asking) nameEvents(signals.events().filterValues { fields -> fields.joinToString { signals.key(it) } !in asked }
+            if (hasNamingKey && !asking) nameEvents(signals.events().filterValues { fields -> fields.joinToString { signals.key(it) } !in asked }
                 .entries.take(CLAUDE_BATCH).associate { (number, fields) -> asked += fields.joinToString { signals.key(it) }; number to fields })
         }
     }
