@@ -4,6 +4,7 @@ import android.content.ContentUris
 import androidx.core.content.edit
 import android.content.ContentValues
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -320,7 +321,7 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
                 put(relative, rows.getLong(sizeAt).takeIf { !rows.isNull(sizeAt) }, rows.getLong(modAt).takeIf { !rows.isNull(modAt) })
             }
         }
-        if (Environment.isExternalStorageManager()) {
+        if (hasAllFilesAccess()) {
             val root = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CANLens")
             if (root.isDirectory) {
                 root.walkTopDown().maxDepth(8).forEach { file ->
@@ -371,7 +372,7 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
         val under = listedRelativePaths().filter { it.startsWith(prefix) }
         if (under.isNotEmpty()) return under
         if (canResolve(relative)) return listOf(relative)
-        val hint = if (Environment.isExternalStorageManager()) "not found"
+        val hint = if (hasAllFilesAccess()) "not found"
         else "not found (grant All files access in Android Settings › Apps › CANLens to open Termux-copied files; CANLens recordings are visible either way)"
         throw IOException("$relative: $hint")
     }
@@ -390,14 +391,19 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
         val normalized = ApiLogPath.normalize(relative)
         if (!ApiLogPath.isListedRelative(normalized)) throw IOException("$normalized: not a log file")
         findLog(normalized)?.let { return it }
-        if (Environment.isExternalStorageManager()) {
+        if (hasAllFilesAccess()) {
             val file = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "CANLens/$normalized")
             if (file.isFile) return Uri.fromFile(file)
         }
-        val hint = if (Environment.isExternalStorageManager()) "not found"
+        val hint = if (hasAllFilesAccess()) "not found"
         else "not readable (grant All files access, or open it once in the app)"
         throw IOException("$normalized: $hint")
     }
+
+
+    /** All files access (API 30+); on Android 10 /list and /open use MediaStore only. */
+    private fun hasAllFilesAccess(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
 
     /** The app's MediaStore row for [relative] under Download/CANLens, if any. */
     private fun findLog(relative: String): Uri? {
