@@ -16,6 +16,7 @@ import java.net.URL
 import com.ehoeve.canlens.core.Dbc
 import com.ehoeve.canlens.core.DbcMessage
 import com.ehoeve.canlens.core.FieldMatch
+import com.ehoeve.canlens.core.Fill
 import com.ehoeve.canlens.core.FrameStore
 import com.ehoeve.canlens.core.Signal
 import com.ehoeve.canlens.core.Suggestion
@@ -345,7 +346,7 @@ class SignalState(
      * Names [s] for what it means ([words], DBC style) with [values] as its value names; [same] (fields of its message that are
      * really one with it) are merged into it, from the lowest bit to the highest. A name its message already has gets the start bit.
      */
-    fun nameField(s: Suggestion, words: String, values: Map<Long, String>, same: List<Suggestion>) {
+    fun nameField(s: Suggestion, words: String, values: Map<Long, String>, same: List<Suggestion>): String {
         // only side by side (a bit's gap at most) and 16 bits at most: a merge across other fields would swallow them
         val parts = (listOf(s) + same.filter { it.message === s.message && it !== s && it.signal.muxValue == s.signal.muxValue }).sortedBy { it.signal.start }
             .takeIf { p -> p.zipWithNext().all { (a, b) -> b.signal.start - (a.signal.start + a.signal.size) in 0..1 } && p.last().signal.start + p.last().signal.size - p[0].signal.start <= 16 }
@@ -357,7 +358,26 @@ class SignalState(
             Signal(name, low, parts.maxOf { it.signal.start + it.signal.size } - low, true, false, 1.0, 0.0, "", s.signal.muxValue, false)
         }
         val merged = parts.filter { it !== s }.toSet()
-        autoResults = autoResults.filter { it !in merged }.map { if (it === s) Suggestion(it.message, signal, it.evidence, NAMED, it.messageName, it.at) else it }
+        val mux = dbc.decoder(s.message.bus, s.message.id)?.multiplexor
+            ?: autoResults.firstOrNull { it.message === s.message && it.signal.isMultiplexor }?.signal
+        val reason = Fill.thin(store.payloads(s.message), signal, mux, store.firstTime, store.lastTime)
+        val confidence = Fill.confidence(NAMED, if (reason != null) Fill.THIN else 1.0)
+        autoResults = autoResults.filter { it !in merged }.map { if (it === s) Suggestion(it.message, signal, it.evidence + (reason?.let { r -> " · $r" } ?: ""), confidence, it.messageName, it.at) else it }
+        return key(Suggestion(s.message, signal, "", confidence, s.messageName, s.at))
+    }
+
+    /** Lowers the confidence of newly named fields in [keys] that share a stem with another of the same message (…12, …15). */
+    fun capSharedStems(keys: Set<String>) {
+        val named = autoResults.filter { key(it) in keys }
+        val down = named.groupBy { it.message }.values.flatMap { group ->
+            val stems = Fill.sharedStem(group.map { it.signal.name })
+            group.filter { it.signal.name in stems }
+        }.toSet()
+        if (down.isEmpty()) return
+        autoResults = autoResults.map { s ->
+            if (s !in down) s
+            else Suggestion(s.message, s.signal, if ("same name as neighbouring bits" in s.evidence) s.evidence else s.evidence + " · same name as neighbouring bits", minOf(s.confidence, Fill.THIN), s.messageName, s.at)
+        }
     }
 
     /** Gives [old] another [signal] (a name, value names), as the user or the assistant chose: listed with the named ones. */

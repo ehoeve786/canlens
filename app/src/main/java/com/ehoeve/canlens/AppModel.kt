@@ -532,6 +532,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val answers = JSONArray(array).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
                 claudeNames = claudeNames + answers.mapNotNull { a -> events[a.optInt("event")]?.get(0)?.at?.let { it to (a.optString("name") to a.optString("why")) } }
                 var named = 0
+                val namedKeys = HashSet<String>()
                 for (answer in answers) {
                     val fields = events[answer.optInt("event")] ?: continue
                     fun field(label: String) = label.removePrefix("F").toIntOrNull()?.let { fields.getOrNull(it - 1) }
@@ -548,10 +549,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         if (!Regex("[A-Za-z0-9]").containsMatchIn(name) || name == "unclear" || (s.message.id to name.lowercase()) in shared) continue
                         val values = f.optJSONObject("values")?.let { v -> v.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to v.getString(k) } }.toMap() }.orEmpty()
                         val same = f.optJSONArray("same")?.let { a -> (0 until a.length()).mapNotNull { field(a.getString(it)) } }.orEmpty()
-                        signals.nameField(s, name, values, same)
+                        namedKeys += signals.nameField(s, name, values, same)
                         named++
                     }
                 }
+                signals.capSharedStems(namedKeys)
                 "$note named $named fields of ${events.size} events: check them on a plot before you add them"
             }.getOrElse {
                 // stopped because other data was opened: [reset] cleared everything this was about
@@ -684,7 +686,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * The model's [answers] as suggestions for [message]: inside the payload (either byte order), clear of the DBC's fields and of
-     * each other on every page they share, unique DBC names; low confidence where they rest on few frames or flips.
+     * each other on every page they share, unique DBC names; low confidence where they rest on few frames or flips,
+     * or changed only once or only at the start or end of the log.
      */
     private fun fits(message: FrameStore.Message, answers: List<JSONObject>, p: FrameStore.Payloads): List<Suggestion> {
         val decoder = dbc.decoder(message.bus, message.id)
@@ -703,8 +706,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             names += name
             placed += signal
             signal.valueNames = o.optJSONObject("values")?.let { v -> v.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to Fill.label(v.optString(k)) } }.filter { it.second.isNotEmpty() }.toMap() }.orEmpty()
-            val few = Fill.few(p, signal, decoder?.multiplexor)
-            Suggestion(message, signal, o.optString("reason").take(200) + if (few) " Rests on few frames." else "", Fill.confidence(o.optDouble("confidence", 0.5), few), decoder?.name)
+            val mux = decoder?.multiplexor
+            val few = Fill.few(p, signal, mux)
+            val thin = Fill.thin(p, signal, mux, store.firstTime, store.lastTime)
+            val cap = minOf(if (few) Fill.LOW else 1.0, if (thin != null) Fill.THIN else 1.0)
+            Suggestion(message, signal, o.optString("reason").take(200) + (if (few) " Rests on few frames." else "") + (thin?.let { " · $it" } ?: ""), Fill.confidence(o.optDouble("confidence", 0.5), cap), decoder?.name)
+        }.let { found ->
+            val stems = Fill.sharedStem(found.map { it.signal.name })
+            if (stems.isEmpty()) found
+            else found.map { s ->
+                if (s.signal.name !in stems) s
+                else Suggestion(s.message, s.signal, if ("same name as neighbouring bits" in s.evidence) s.evidence else s.evidence + " · same name as neighbouring bits", minOf(s.confidence, Fill.THIN), s.messageName)
+            }
         }
     }
 

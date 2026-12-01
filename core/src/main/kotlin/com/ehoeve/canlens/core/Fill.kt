@@ -6,6 +6,13 @@ object Fill {
     const val FEW_FRAMES = 50
     const val FEW_FLIPS = 6
     const val LOW = 0.3
+    /**
+     * A name that changed only once, or only at the start or end of the log, is at most [THIN]: below the 0.7
+     * threshold that ticks a suggestion. The edge is the first or last [EDGE_FRACTION] of the log, capped at [EDGE_SECONDS].
+     */
+    const val THIN = 0.4
+    const val EDGE_FRACTION = 0.05
+    const val EDGE_SECONDS = 30.0
 
     /** Whether [a] and [b] share a bit on a page both are present on (an unpaged field is on every page). */
     fun clash(a: Signal, b: Signal) = (a.muxValue < 0 || b.muxValue < 0 || a.muxValue == b.muxValue) && a.bits.any { it in b.bits }
@@ -50,5 +57,49 @@ object Fill {
     }
 
     /** The model's [claimed] confidence in 0..1 (0.5 when it gave none that is finite), at most [LOW] when it rests on [few]. */
-    fun confidence(claimed: Double, few: Boolean) = (if (claimed.isFinite()) claimed.coerceIn(0.0, 1.0) else 0.5).let { if (few) minOf(it, LOW) else it }
+    fun confidence(claimed: Double, few: Boolean) = confidence(claimed, if (few) LOW else 1.0)
+
+    /** The model's [claimed] confidence in 0..1 (0.5 when it gave none that is finite), at most [cap]. */
+    fun confidence(claimed: Double, cap: Double) = minOf(if (claimed.isFinite()) claimed.coerceIn(0.0, 1.0) else 0.5, cap)
+
+    /**
+     * Why [signal]'s changes in [p] are too thin to trust a name, or null: it changed only once, or every change
+     * sits in the first or last edge of the log ([first] to [last], store ticks). Muxed signals count only their page.
+     */
+    fun thin(p: FrameStore.Payloads, signal: Signal, multiplexor: Signal?, first: Int, last: Int): String? {
+        val ones = if (signal.size >= 64) -1L else (1L shl signal.size) - 1
+        val page = multiplexor?.takeIf { signal.muxValue >= 0 }
+        val changed = ArrayList<Int>()
+        var previous = 0L
+        var seen = 0
+        for (k in 0 until p.size) {
+            if (page != null && page.raw(p.data, k * p.length) != signal.muxValue.toLong()) continue
+            val raw = signal.raw(p.data, k * p.length) and ones
+            if (seen++ > 0 && raw != previous) changed += p.times[k]
+            previous = raw
+        }
+        if (changed.isEmpty()) return null
+        val once = changed.size == 1
+        val span = last.toLong() - first
+        val window = minOf((EDGE_SECONDS * FrameStore.TICKS_PER_SECOND).toLong(), (span * EDGE_FRACTION).toLong())
+        val where = if (span > 2 * window && window > 0) when {
+            changed.all { it.toLong() >= last.toLong() - window } -> "only at end of log"
+            changed.all { it.toLong() <= first.toLong() + window } -> "only at start of log"
+            else -> null
+        } else null
+        return when {
+            once && where != null -> "changed only once, $where"
+            once -> "changed only once"
+            else -> where
+        }
+    }
+
+    /**
+     * Names that share a stem once trailing digits are dropped: "powerDownMode12" and "powerDownMode15", and the
+     * unsuffixed stem if it is in [names] too. A name that is the only one with its stem is left out.
+     */
+    fun sharedStem(names: Collection<String>): Set<String> {
+        val groups = names.groupBy { it.replace(Regex("\\d+$"), "") }
+        return groups.filter { (stem, group) -> stem.isNotEmpty() && group.size > 1 }.values.flatten().toHashSet()
+    }
 }
