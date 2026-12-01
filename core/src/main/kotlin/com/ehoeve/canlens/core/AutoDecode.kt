@@ -17,7 +17,8 @@ object AutoDecode {
     /**
      * What [community] DBCs (name, file) know about the messages in [store] that the user's DBCs ([known]) don't:
      * whole messages, or signals in bits the user's entry leaves free. A community message only counts when it fits
-     * the frames seen (same length), which keeps another bus's message with the same id out.
+     * the frames seen (same length), which keeps another bus's message with the same id out. A signal that is 0 in
+     * every frame it is present on is left out (unused bits); the multiplexor is kept even if it stays 0.
      */
     fun fromCommunity(store: FrameStore, known: (FrameStore.Message) -> DbcMessage?, community: List<Pair<String, Dbc>>): List<Suggestion> {
         val messages = store.messages
@@ -57,6 +58,7 @@ object AutoDecode {
             val pages = theirs.multiplexor?.takeIf { it.fits(message.data.size) }?.let { mux -> (0 until frames.size).mapTo(HashSet()) { mux.raw(frames.data, it * frames.length).toInt() } }
             for (signal in theirs.signals) {
                 if (!signal.fits(message.data.size) || signal.bits.any { it in taken } || result.any { it.signal.name == signal.name } || signal.muxValue >= 0 && pages != null && signal.muxValue !in pages) continue
+                if (alwaysZero(signal, frames, theirs.multiplexor)) continue
                 val why = misfits.firstOrNull { it.first === signal }?.second ?: layout?.let { "${it.first.name} ${it.second}, so this layout is not this car's" }
                 result += Suggestion(message, signal, "From $source ($name)" + (why?.let { " · doesn't fit: $it" } ?: ""), if (why == null) 0.75 else 0.3, name)
                 answered = true
@@ -122,6 +124,18 @@ object AutoDecode {
         if (tt < 1e-12) return false
         val slope = tv / tt
         return points.all { (t, v) -> abs(meanV + slope * (t - meanT) - v) <= tolerance }
+    }
+
+    /** True when [signal] is 0 in every frame of [p] it is present on (its page, or all of them). The multiplexor is kept even if it stays 0. */
+    private fun alwaysZero(signal: Signal, p: FrameStore.Payloads, multiplexor: Signal?): Boolean {
+        if (signal.isMultiplexor) return false
+        val ones = if (signal.size >= 64) -1L else (1L shl signal.size) - 1
+        val page = multiplexor?.takeIf { signal.muxValue >= 0 }
+        for (k in 0 until p.size) {
+            if (page != null && page.raw(p.data, k * p.length) != signal.muxValue.toLong()) continue
+            if (signal.raw(p.data, k * p.length) and ones != 0L) return false
+        }
+        return true
     }
 
     /**
