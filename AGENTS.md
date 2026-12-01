@@ -1,6 +1,6 @@
 # CANLens — agent notes
 
-Onboarding for people and agents working in [ehoeve786/canlens](https://github.com/ehoeve786/canlens). Claims below were checked against `main` at `a74b6db` (#27), the file tree, README, Gradle, and `.github/workflows/build.yml`. Do not treat this as a substitute for the code.
+Onboarding for people and agents working in [ehoeve786/canlens](https://github.com/ehoeve786/canlens). Claims below were checked against `main` at `a74b6db` (#27), `git ls-files`, README, Gradle, and `.github/workflows/build.yml`. Do not treat this as a substitute for the code.
 
 ## Purpose
 
@@ -21,14 +21,98 @@ Two Gradle modules, JDK 17:
 
 **Local Termux API:** HTTP on loopback `[::1]:62403` only, **off until turned on** in Settings. Read token (`Download/CANLens/api-token.txt`): `/status`, `/messages`, `/signals`, `/values`, `/changed`, `/stats`, `/list`. Full token (`api-token-write.txt`, only while *Allow changes* is on): also `/rename`, `/name`, `/plot`, `/open`. Paths for `/open` stay under `Download/CANLens` (`ApiLogPath`). All-files access (`SDK_INT >= R`) is needed for logs Termux copied there; CANLens’s own recordings are visible through MediaStore on Android 10+.
 
-## Layout
+## Repository structure
+
+Verified against `git ls-files` (nothing below is generated). Gitignored and not listed: `build/`, `.gradle/`, `.idea/`, `local.properties`, `.kotlin/`, `captures/`, `*.apk`, `*.aab`, `*.jks`, `.cxx/`.
 
 ```
-core/src/main/kotlin/com/ehoeve/canlens/core/   # pure logic
-core/src/test/kotlin/com/ehoeve/canlens/core/   # unit tests
-app/src/main/java/com/ehoeve/canlens/           # Android app
-app/src/main/res/xml/                           # backup + data-extraction rules, USB filter
-.github/workflows/build.yml                     # test, lint, release APK
+.
+├── AGENTS.md                          # this file: onboarding for people and agents
+├── README.md                          # user-facing features, live sources, Termux API, build
+├── .gitignore
+├── settings.gradle.kts                # includes :app and :core
+├── build.gradle.kts                   # root plugins
+├── gradle.properties
+├── gradlew, gradlew.bat
+├── gradle/
+│   ├── libs.versions.toml             # version catalog
+│   └── wrapper/                       # gradle-wrapper.jar + properties
+├── .github/workflows/
+│   └── build.yml                      # :core:test, release APK, lint; publish canlens.apk on main
+│
+├── core/                              # pure Kotlin, no Android; unit-tested
+│   ├── build.gradle.kts
+│   └── src/
+│       ├── main/kotlin/com/ehoeve/canlens/core/
+│       │   ├── FrameStore.kt          # in-order frame buffer (off-heap chunks)
+│       │   ├── Dbc.kt                 # DBC parse/write, signals, mux, value names
+│       │   ├── LogReader.kt           # rlog, candump, CSV, ASC, compressed
+│       │   ├── Filter.kt              # frame filter language (bus, id, bytes, signals)
+│       │   ├── Analysis.kt            # value/correlation search, layout guesses
+│       │   ├── AutoDecode.kt          # automatic layout + fromCommunity
+│       │   ├── Fill.kt                # fill-in checks; few/thin confidence caps
+│       │   ├── Naming.kt              # AI provider clients and fallback chain
+│       │   ├── Align.kt               # clock offset between two recordings of one drive
+│       │   ├── Export.kt              # write candump / signal CSV
+│       │   ├── Live.kt                # comma ZeroMQ discovery; dashkitd TCP (62401)
+│       │   ├── CommaStatus.kt         # comma device health from cereal (not CAN 0x7F0)
+│       │   ├── Tx.kt                  # transmit safety (Park, critical ids, confirmations)
+│       │   ├── ApiAccess.kt           # read vs full local-API tokens
+│       │   ├── ApiLogPath.kt          # /open paths confined to Download/CANLens
+│       │   └── Json.kt                # small JSON reader/writer for :core (no org.json)
+│       └── test/
+│           ├── kotlin/com/ehoeve/canlens/core/
+│           │   ├── CoreTest.kt
+│           │   ├── AutoDecodeTest.kt
+│           │   ├── FillTest.kt
+│           │   ├── NamingTest.kt
+│           │   ├── StoreTest.kt
+│           │   ├── ApiAccessTest.kt
+│           │   └── ApiLogPathTest.kt
+│           └── resources/
+│               └── sample.rlog        # fixture for log tests
+│
+└── app/                               # Android UI and device I/O (Compose)
+    ├── build.gradle.kts               # lint: warningsAsErrors, no baseline; release signing
+    ├── debug.keystore                 # public debug key (debug installs; not for release)
+    ├── proguard-rules.pro
+    └── src/main/
+        ├── AndroidManifest.xml
+        ├── java/com/ehoeve/canlens/
+        │   ├── MainActivity.kt        # activity host
+        │   ├── Ui.kt                  # App shell, tabs, time/hex helpers
+        │   ├── Theme.kt               # always-dark Material theme
+        │   ├── AppModel.kt            # loads logs, wires state, naming + fill-in
+        │   ├── MessageList.kt         # Messages tab, live source picker, time bar
+        │   ├── Trace.kt / TraceState.kt  # Frames tab; cursor, marks, markers, filter
+        │   ├── MessageDetail.kt       # Message tab: bit grid, signals, fill-in
+        │   ├── Plots.kt / PlotState.kt / Chart.kt  # Plots tab and charts
+        │   ├── Tools.kt               # Decode screen, find-signal, markers, key dialog
+        │   ├── SignalState.kt         # decode list, community check, nameField caps
+        │   ├── SignalEditor.kt        # define/edit a signal (plot + histogram)
+        │   ├── Settings.kt            # naming chain, car string, local API, tokens
+        │   ├── Command.kt             # unified search: time, message, plot, filter
+        │   ├── Session.kt             # named workspaces (logs, plots, marks, filter)
+        │   ├── DbcState.kt            # loaded DBC files, undo, export
+        │   ├── LocalApi.kt            # loopback HTTP on [::1]:62403
+        │   ├── LiveState.kt           # live stream + recording
+        │   ├── LiveService.kt         # foreground service / notification / wake lock
+        │   ├── Sources.kt             # USB DashKit I/O, log open, All-files vs MediaStore
+        │   ├── DashKitBle.kt          # BLE GATT transmit client
+        │   ├── Tx.kt                  # transmit UI (USB or BLE)
+        │   ├── Firmware.kt            # DashKit metrics, firmware log, install
+        │   ├── SecretStore.kt         # Keystore-encrypted API keys
+        │   ├── CameraReader.kt        # screen readings via camera crosshair
+        │   ├── PhoneSensors.kt        # phone motion/GPS/etc. as bus 9
+        │   ├── OpenpilotBus.kt        # openpilot carState as a reference bus
+        │   └── GuidedTest.kt          # hands-free in-car test with repeated markers
+        └── res/
+            ├── values/strings.xml     # app_name
+            ├── drawable/              # launcher + notification icons
+            └── xml/
+                ├── backup_rules.xml
+                ├── data_extraction_rules.xml  # keys/tokens kept out of backup/transfer
+                └── usb_devices.xml    # DashKit USB filter
 ```
 
 ### Key files
@@ -76,6 +160,8 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 | [#22](https://github.com/ehoeve786/canlens/pull/22) `3519ecb` | Review fixes: local API off by default with separate read/full tokens; keys encrypted and excluded from backup/transfer; recording and session save off the main thread; phone sensors off the main thread; send-once confirmation where Tx rules would block; BLE step timeouts and DashKit by address; wake lock timeout; release builds refuse the public debug key unless `-PallowDebugSignedRelease=true`; lint job starts failing on new issues. |
 
 Also relevant, earlier: #20 removed the DashKit Wi-Fi link.
+
+After #27, `AGENTS.md` was added on `main` as onboarding for people and agents (and must stay in date with later changes).
 
 ## Known issues and gaps
 
