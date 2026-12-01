@@ -530,17 +530,22 @@ class CoreTest {
         for (i in 0 until 200) store.frame(i * 20_000L, 1, 0x25D, byteArrayOf((i and 1).toByte(), 0), 0, 2)
         val community = Dbc.parse("BO_ 605 ID25DCP_status: 2 X\n SG_ CP_doorOpen : 0|1@1+ (1,0) [0|0] \"\" X\n SG_ CP_latch : 8|1@1+ (1,0) [0|0] \"\" X\n", "c")
         val found = AutoDecode.fromCommunity(store, { null }, listOf("model3dbc" to community))
-        assertEquals(2, found.size)
-        assertTrue(found.all { it.confidence < 0.7 && "doesn't fit" in it.evidence })                           // the flag is a counter's bit, so its neighbour is doubted too
+        assertEquals(listOf("CP_doorOpen"), found.map { it.signal.name })                                     // CP_latch stays 0, so it is not offered
+        assertTrue(found.single().confidence < 0.7 && "doesn't fit" in found.single().evidence)                // the flag is a counter's bit
         val still = FrameStore()
-        for (i in 0 until 200) still.frame(i * 20_000L, 1, 0x25D, byteArrayOf(if (i > 100) 1 else 0, 0), 0, 2)
-        val fitting = AutoDecode.fromCommunity(still, { null }, listOf("model3dbc" to community))
-        assertEquals(2, fitting.size)
+        for (i in 0 until 200) still.frame(i * 20_000L, 1, 0x25D, byteArrayOf(if (i > 100) 1 else 0, 0, 42), 0, 3)
+        val wider = Dbc.parse("BO_ 605 ID25DCP_status: 3 X\n SG_ CP_doorOpen : 0|1@1+ (1,0) [0|0] \"\" X\n SG_ CP_latch : 8|1@1+ (1,0) [0|0] \"\" X\n SG_ CP_mode : 16|8@1+ (1,0) [0|0] \"\" X\n", "c")
+        val fitting = AutoDecode.fromCommunity(still, { null }, listOf("model3dbc" to wider))
+        assertEquals(listOf("CP_doorOpen", "CP_mode"), fitting.map { it.signal.name })                        // latch stays 0; mode is a constant non-zero
         assertTrue(fitting.all { it.confidence >= 0.7 })
         val paged = FrameStore()
-        for (i in 0 until 200) paged.frame(i * 20_000L, 2, 0x757, byteArrayOf(2, i.toByte()), 0, 2)
-        val debug = Dbc.parse("BO_ 1879 DIF_debug: 2 X\n SG_ sel M : 0|8@1+ (1,0) [0|0] \"\" X\n SG_ seen m2 : 8|8@1+ (1,0) [0|0] \"\" X\n SG_ unseen m42 : 8|8@1+ (1,0) [0|0] \"\" X\n", "c")
+        for (i in 0 until 200) paged.frame(i * 20_000L, 2, 0x757, byteArrayOf(2, i.toByte(), 0), 0, 3)
+        val debug = Dbc.parse("BO_ 1879 DIF_debug: 3 X\n SG_ sel M : 0|8@1+ (1,0) [0|0] \"\" X\n SG_ seen m2 : 8|8@1+ (1,0) [0|0] \"\" X\n SG_ idle m2 : 16|8@1+ (1,0) [0|0] \"\" X\n SG_ unseen m42 : 8|8@1+ (1,0) [0|0] \"\" X\n", "c")
         assertEquals(listOf("sel", "seen"), AutoDecode.fromCommunity(paged, { null }, listOf("model3dbc" to debug)).map { it.signal.name })
+        val held = FrameStore()
+        for (i in 0 until 200) held.frame(i * 20_000L, 2, 0x757, byteArrayOf(0, (i + 1).toByte()), 0, 2)
+        val zeroMux = Dbc.parse("BO_ 1879 DIF_debug: 2 X\n SG_ sel M : 0|8@1+ (1,0) [0|0] \"\" X\n SG_ seen m0 : 8|8@1+ (1,0) [0|0] \"\" X\n SG_ other m1 : 8|8@1+ (1,0) [0|0] \"\" X\n", "c")
+        assertEquals(listOf("sel", "seen"), AutoDecode.fromCommunity(held, { null }, listOf("model3dbc" to zeroMux)).map { it.signal.name })
     }
 
     @Test fun keepsSignalStatusesInTheFile() {

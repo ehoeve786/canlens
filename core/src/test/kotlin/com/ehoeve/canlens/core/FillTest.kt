@@ -70,4 +70,37 @@ class FillTest {
         assertTrue(Fill.few(payloads(*byte), le(7, 1, mux = 1), mux))
         assertFalse(Fill.few(payloads(*byte), le(7, 1), null))
     }
+
+    private fun series(times: IntArray, vararg values: Int) =
+        FrameStore.Payloads(times, ByteArray(values.size) { values[it].toByte() }, 1, values.size)
+
+    @Test fun aSingleChangeOrAnEdgeIsThin() {
+        val tick = FrameStore.TICKS_PER_SECOND.toInt()
+        val end = 10 * 60 * tick                                                          // a 10 minute log; the edge is 30 s
+        assertEquals("changed only once", Fill.thin(series(intArrayOf(0, 5 * 60 * tick, end), 0, 1, 1), le(0, 8), null, 0, end))
+        assertEquals("changed only once, only at end of log", Fill.thin(series(intArrayOf(0, end - 10 * tick, end), 0, 1, 1), le(0, 8), null, 0, end))
+        assertEquals("changed only once, only at start of log", Fill.thin(series(intArrayOf(0, 5 * tick, end), 0, 1, 1), le(0, 8), null, 0, end))
+        val burst = series(IntArray(8) { if (it == 0) 0 else end - 20 * tick + it * tick }, 0, 1, 0, 1, 0, 1, 0, 1)
+        assertEquals("only at end of log", Fill.thin(burst, le(0, 8), null, 0, end))
+        val atStart = series(IntArray(9) { if (it == 8) end else it * tick }, 0, 1, 0, 1, 0, 1, 0, 1, 1)
+        assertEquals("only at start of log", Fill.thin(atStart, le(0, 8), null, 0, end))
+        assertNull(Fill.thin(series(intArrayOf(0, end / 3, 2 * end / 3, end), 0, 1, 0, 1), le(0, 8), null, 0, end))
+        assertEquals(0.4, Fill.confidence(0.9, Fill.THIN), 0.0)
+        // a short log: a change in the middle is only "once"; one in the last 5% is also at the end
+        val brief = 20 * tick
+        assertEquals("changed only once", Fill.thin(series(intArrayOf(0, brief / 2, brief), 0, 1, 1), le(0, 8), null, 0, brief))
+        assertEquals("changed only once, only at end of log", Fill.thin(series(intArrayOf(0, brief - tick / 2, brief), 0, 1, 1), le(0, 8), null, 0, brief))
+        // flips on the other page do not count
+        val mux = Signal("PAGE", 0, 1, true, false, 1.0, 0.0, "", -1, true)
+        val pagedTimes = IntArray(6) { it * 60 * tick }
+        val paged = FrameStore.Payloads(pagedTimes, byteArrayOf(0x00, 0x02, 0x00, 0x02, 0x01, 0x03), 1, 6)
+        assertEquals("changed only once", Fill.thin(paged, le(1, 1, mux = 1), mux, 0, end))
+    }
+
+    @Test fun sharedStemIgnoresTrailingDigits() {
+        assertEquals(setOf("powerDownMode", "powerDownMode12", "powerDownMode15"), Fill.sharedStem(listOf("powerDownMode", "powerDownMode12", "powerDownMode15", "doorOpen")))
+        assertTrue(Fill.sharedStem(listOf("speed", "door")).isEmpty())
+        assertTrue(Fill.sharedStem(listOf("flag1")).isEmpty())
+        assertEquals(setOf("flag1", "flag2"), Fill.sharedStem(listOf("flag1", "flag2")))
+    }
 }
