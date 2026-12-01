@@ -208,26 +208,36 @@ fun MarkerSheet(model: AppModel, onClose: () -> Unit) {
     }
 }
 
-/** Asks for (or changes) the selected provider's API key, then [onAsk]; [sent] says what the model is sent. */
+/** Asks for an API key for the first empty chain entry (or adds Gemini), then [onAsk]; [sent] says what is sent. */
 @Composable
 fun NamingKeyDialog(model: AppModel, title: String, sent: String, onClose: () -> Unit, onAsk: () -> Unit) {
-    var key by remember { mutableStateOf(model.namingKey) }
-    val label = model.namingLabel
-    val where = if (model.namingProvider == NamingProvider.GROK)
-        "an xAI API key (console.x.ai, API keys). The key stays on this phone and goes only to api.x.ai."
-    else
-        "an Anthropic API key (console.anthropic.com, API keys): a Max or Ultra plan's monthly API credits cover it once its Console organization is linked to the plan. " +
-            "The key stays on this phone and goes only to Anthropic."
+    var key by remember { mutableStateOf("") }
+    val target = model.namingChain.firstOrNull { model.entryKey(it.id).isEmpty() }
+    val label = target?.provider?.label ?: NamingProvider.GEMINI.label
+    val where = when (target?.provider ?: NamingProvider.GEMINI) {
+        NamingProvider.GROK -> "an xAI API key (console.x.ai). It stays on this phone and goes only to api.x.ai."
+        NamingProvider.GEMINI -> "a Gemini API key (aistudio.google.com / AI Studio). It stays on this phone and goes only to Google."
+        NamingProvider.OPENROUTER -> "an OpenRouter API key (openrouter.ai/keys). It stays on this phone and goes only to OpenRouter."
+        NamingProvider.MISTRAL -> "a Mistral API key (console.mistral.ai). It stays on this phone and goes only to Mistral."
+        NamingProvider.CUSTOM -> "an API key for your custom OpenAI-compatible endpoint. It stays on this phone."
+        NamingProvider.CLAUDE -> "an Anthropic API key (console.anthropic.com). It stays on this phone and goes only to Anthropic."
+    }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Hint("$sent It needs $where")
-                OutlinedTextField(key, { key = it }, singleLine = true, label = { Text("API key") }, visualTransformation = PasswordVisualTransformation())
+                Hint("$sent Add $where Prefer cheap entries (Gemini / OpenRouter free / Mistral Small) in Settings › Naming.")
+                OutlinedTextField(key, { key = it }, singleLine = true, label = { Text("$label API key") }, visualTransformation = PasswordVisualTransformation())
             }
         },
-        confirmButton = { TextButton(enabled = key.isNotBlank(), onClick = { model.namingKey = key; onClose(); onAsk() }) { Text("Ask $label") } },
+        confirmButton = {
+            TextButton(enabled = key.isNotBlank(), onClick = {
+                if (target != null) model.setEntryKey(target.id, key)
+                else model.addNamingEntry(NamingProvider.GEMINI, key = key)
+                onClose(); onAsk()
+            }) { Text("Ask") }
+        },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
     )
 }
@@ -317,7 +327,7 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
                 }
                 // the selected model names the events; the key is asked for the first time, and can be changed with a long press
                 if (events.isNotEmpty()) Text(if (model.claudeStatus == model.askingStatus) model.askingStatus else "Name the events",
-                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp).combinedClickable(onLongClick = { keying = true }) { if (model.namingKey.isEmpty()) keying = true else model.nameEvents(events.entries.take(8).associate { it.toPair() }) },
+                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp).combinedClickable(onLongClick = { keying = true }) { if (!model.hasNamingKey) keying = true else model.nameEvents(events.entries.take(8).associate { it.toPair() }) },
                     color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 if (model.claudeStatus.isNotEmpty() && model.claudeStatus != model.askingStatus) Hint(model.claudeStatus)
                 // a live stream: decode again every 15 s as frames come in

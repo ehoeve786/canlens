@@ -12,7 +12,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Secrets (the Anthropic and xAI API keys) kept in the preferences encrypted with an AES key in the Android Keystore, which
+ * Secrets (naming API keys) kept in the preferences encrypted with an AES key in the Android Keystore, which
  * can't be read out of the phone: a copy of the preferences alone (a backup, another phone) doesn't give them away.
  * A value kept in plain text by an earlier version is encrypted the first time it is read.
  */
