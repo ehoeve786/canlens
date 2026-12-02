@@ -37,6 +37,16 @@ class ApiAccessTest {
         assertNotNull(ApiAccess.refusal("/status", ApiAccess.Level.NONE, writesAllowed = true))
     }
 
+    @Test fun layoutNeedsTheFullTokenAndWritesOn() {
+        assertTrue("/layout" in ApiAccess.WRITES)
+        assertTrue(ApiAccess.refusal("/layout", ApiAccess.Level.NONE, writesAllowed = true)!!.contains("token"))
+        assertTrue(ApiAccess.refusal("/layout", ApiAccess.Level.READ, writesAllowed = true)!!.contains("full token"))
+        assertTrue(ApiAccess.refusal("/layout", ApiAccess.Level.FULL, writesAllowed = false)!!.contains("off"))
+        assertNull(ApiAccess.refusal("/layout", ApiAccess.Level.FULL, writesAllowed = true))
+        // a later read of the layout does not need the write token
+        assertNull(ApiAccess.refusal("/signals", ApiAccess.Level.READ, writesAllowed = false))
+    }
+
     @Test fun newTokensAre32HexDigitsAndDiffer() {
         val a = ApiAccess.newToken()
         assertTrue(Regex("[0-9a-f]{32}").matches(a))

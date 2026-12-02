@@ -21,6 +21,10 @@ class Signal(
     /** The same field under another name: sign, scale, unit, page and value names kept. */
     fun renamed(name: String) = Signal(name, start, size, littleEndian, signed, factor, offset, unit, muxValue, isMultiplexor).also { it.valueNames = valueNames }
 
+    /** The same signal with a new bit layout. Name, unit, page, multiplexor and value names stay. */
+    fun withLayout(start: Int, size: Int, littleEndian: Boolean, signed: Boolean, factor: Double, offset: Double) =
+        Signal(name, start, size, littleEndian, signed, factor, offset, unit, muxValue, isMultiplexor).also { it.valueNames = valueNames }
+
     /** Whether a payload of [length] bytes holds the whole signal. */
     fun fits(length: Int) = lastByte < length
 

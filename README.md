@@ -46,17 +46,21 @@ An Android app for reverse engineering CAN buses: reads logs and live streams, d
 
 For an assistant working in the phone's own Termux, CANLens can answer HTTP on the loopback address `[::1]:62403` (not reachable from the network). It is off until turned on in Settings (the gear at the top). Every request needs a token as `t=`:
 
-- the **read token**, in `Download/CANLens/api-token.txt` while the API is on, only looks: `/status`, `/messages?q=`, `/signals?q=`, `/values?keys=&from=&to=`, `/changed?from=&to=`, `/stats`, `/list?q=`;
-- the **full token** may also change things: `/rename` (writes to your DBC files), `/name`, `/plot` and `/open` (loads a log under `Download/CANLens`). It works only while *Allow changes* is on in Settings, and only then is it in `Download/CANLens/api-token-write.txt`.
+- the **read token**, in `Download/CANLens/api-token.txt` while the API is on, only looks: `/status`, `/messages?q=`, `/signals?q=` (or `key=`), `/values?keys=&from=&to=`, `/changed?from=&to=`, `/stats`, `/list?q=`;
+- the **full token** may also change things: `/rename` and `/layout` (both write the DBC the app has loaded), `/name`, `/plot` and `/open` (loads a log under `Download/CANLens`). It works only while *Allow changes* is on in Settings, and only then is it in `Download/CANLens/api-token-write.txt`.
 
 ```
 curl -s "http://[::1]:62403/status?t=$(cat /sdcard/Download/CANLens/api-token.txt)"
 curl -s "http://[::1]:62403/list?t=$(cat /sdcard/Download/CANLens/api-token.txt)"
 curl -s --max-time 600 "http://[::1]:62403/open?path=comma/can-log-comma-2026-11-30-173000/can-log-comma-2026-11-30-173000.log.zst&t=$(cat /sdcard/Download/CANLens/api-token-write.txt)"
 curl -s "http://[::1]:62403/rename?key=0:3F5:F1&name=VCFRONT_driverOut&t=$(cat /sdcard/Download/CANLens/api-token-write.txt)"
+curl -s "http://[::1]:62403/layout?key=0:118:DI_vehicleSpeed&length=12&order=motorola&factor=0.1&t=$(cat /sdcard/Download/CANLens/api-token-write.txt)"
+curl -s "http://[::1]:62403/signals?key=0:118:DI_vehicleSpeed&t=$(cat /sdcard/Download/CANLens/api-token.txt)"
 ```
 
 `/list` returns log files under `Download/CANLens` (not `dbc/`). `/open?path=` opens one file, or every log under a folder; `paths=a,b` opens several. Paths stay under `Download/CANLens` (`..` is refused). CANLens's own recordings are always visible through MediaStore. Logs Termux (or another app) copied there need **All files access** for CANLens (Android Settings › Apps › CANLens), or open them once in the app so a session holds their URI. `/open` waits until the load finishes (use a long `--max-time` for big rlogs).
+
+`/layout?key=bus:id:signal` changes that signal in the DBC the app has loaded (the same files a rename writes, with a history backup). Give any of `start` (DBC start bit), `length` or `size` (bits), `order` (`intel` for little-endian or `motorola` for big-endian; `endian` and `byteOrder` are the same), `signed` (`1` or `0`), `factor` and `offset`. Omitted ones stay. A layout that is not a real signal, or that does not fit the message, comes back as `{"error":"..."}` and changes nothing. `/signals` includes `start`, `length`, `order`, `signed`, `factor` and `offset`; `key=` reads one signal so the write can be checked.
 
 Any app allowed to read all of Downloads can read those token files too, so leave changes off unless you use them. *Make new tokens* in Settings locks out whoever had the old ones. The tokens and the API keys (Anthropic and xAI, kept encrypted with a key in the Android Keystore) are left out of backups and of transfers to a new phone.
 

@@ -89,6 +89,18 @@ class DbcState(
         }
     }
 
+    /**
+     * The signal [name] of message [id] on [bus] in a DBC file the app has loaded, or null.
+     * Phone sensors and openpilot's reference bus are built in: writing one would not change what [decoder] returns.
+     */
+    fun loadedSignal(bus: Int, id: Int, name: String): Pair<DbcMessage, Signal>? {
+        val source = sourceBus(bus)
+        if (source == PhoneSensors.PHONE_BUS || source == OpenpilotBus.BUS) return null
+        val message = decoder(bus, id) ?: return null
+        val signal = message.signals.firstOrNull { it.name == name } ?: return null
+        return message to signal
+    }
+
     /** The DBC message for a frame: a DBC assigned to that bus wins over one for all buses. */
     fun decoder(bus: Int, id: Int): DbcMessage? {
         val source = sourceBus(bus)
