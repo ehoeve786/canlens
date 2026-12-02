@@ -54,6 +54,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │       │   ├── Naming.kt              # AI provider clients and fallback chain
 │       │   ├── Align.kt               # clock offset between two recordings of one drive
 │       │   ├── Export.kt              # write candump / signal CSV
+│       │   ├── MessageShare.kt        # one message as text: header, frame, DBC lines
 │       │   ├── Live.kt                # comma ZeroMQ discovery; dashkitd TCP (62401)
 │       │   ├── CommaStatus.kt         # comma device health from cereal (not CAN 0x7F0)
 │       │   ├── Tx.kt                  # transmit safety (Park, critical ids, confirmations)
@@ -70,6 +71,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │           │   ├── StoreTest.kt
 │           │   ├── ApiAccessTest.kt
 │           │   ├── ApiLogPathTest.kt
+│           │   ├── MessageShareTest.kt
 │           │   └── SignalLayoutTest.kt
 │           └── resources/
 │               └── sample.rlog        # fixture for log tests
@@ -87,7 +89,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
         │   ├── AppModel.kt            # loads logs, wires state, naming + fill-in
         │   ├── MessageList.kt         # Messages tab, live source picker, time bar
         │   ├── Trace.kt / TraceState.kt  # Frames tab; cursor, marks, markers, filter
-        │   ├── MessageDetail.kt       # Message tab: bit grid, signals, fill-in
+        │   ├── MessageDetail.kt       # Message tab: bit grid, signals, fill-in, Share, Send
         │   ├── Plots.kt / PlotState.kt / Chart.kt  # Plots tab and charts
         │   ├── Tools.kt               # Decode screen, find-signal, markers, key dialog
         │   ├── SignalState.kt         # decode list, community check, nameField caps
@@ -132,6 +134,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `core/.../LogReader.kt` | Log format readers. |
 | `core/.../ApiAccess.kt` | Read vs full local-API tokens (constant-time compare). `/layout` is a write. |
 | `core/.../ApiLogPath.kt` | `/open` path confinement under `Download/CANLens`. |
+| `core/.../MessageShare.kt` | Text for Message tab › Share: header, frame at the cursor, signals as a DBC block (via `Dbc.write`). |
 | `core/.../SignalLayout.kt` | `/layout` partial update: start, length, byte order, sign, factor, offset; rejects a layout that does not fit. DBC `+` is unsigned, `-` is signed. |
 | `core/.../CommaStatus.kt` | comma *device* health from cereal (`deviceState`, pandas, logs) — not CAN id `0x7F0`. |
 | `app/.../AppModel.kt` | Loads logs, wires state, asks the naming chain, applies fill-in fits. |
@@ -144,7 +147,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `app/.../Sources.kt` | USB DashKit I/O, log open, All-files vs MediaStore. |
 | `app/.../SecretStore.kt` | API keys encrypted with Android Keystore; left out of backup/transfer. |
 | `app/.../DbcState.kt` | Loaded DBC files, undo, export. |
-| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`. |
+| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`, `MessageShareTest`. |
 | `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; on `main`, publish `canlens.apk` to the `latest` release (`versionCode` = run number). |
 
 Community DBC URLs (in `SignalState.COMMUNITY`): opendbc `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, joshwardell `Model3CAN.dbc`.
