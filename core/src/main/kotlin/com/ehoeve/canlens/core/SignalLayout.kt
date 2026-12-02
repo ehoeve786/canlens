@@ -6,7 +6,7 @@ package com.ehoeve.canlens.core
  * Give any of `start`, `length` (or `size`), `order` (or `endian` or `byteOrder`), `signed`, `factor` and `offset`.
  * A field that is left out stays as it is. `order` is `intel` (little-endian, start bit is the lowest) or `motorola`
  * (big-endian, start bit is the highest); `little`, `le` and `1`, and `big`, `be` and `0`, mean the same.
- * `signed` is `1`, `true`, `yes` or `signed`, or `0`, `false`, `no` or `unsigned`.
+ * `signed` is `1`, `true`, `yes` or `signed`, or `0`, `false`, `no` or `unsigned`. `+` is unsigned and `-` is signed, as in a DBC (`@1+` / `@1-`).
  *
  * The result has to be a signal the DBC can hold: start bit 0..511, length 1..64, a finite factor other than 0, a
  * finite offset, and every bit inside a payload of [apply]'s `payloadBytes`. Anything else throws
@@ -75,12 +75,12 @@ object SignalLayout {
         else -> null
     }
 
-    /** Signed or unsigned, or null when `signed` is absent. `+` and `-` are the DBC's own marks. */
+    /** Signed or unsigned, or null when `signed` is absent. `+` and `-` are the DBC's own marks: `@1+` unsigned, `@1-` signed. */
     private fun parseSigned(fields: Map<String, String>): Boolean? {
         val text = fields["signed"] ?: return null
         return when (text.trim().lowercase()) {
-            "1", "true", "yes", "signed", "+" -> true
-            "0", "false", "no", "unsigned", "-" -> false
+            "1", "true", "yes", "signed", "-" -> true
+            "0", "false", "no", "unsigned", "+" -> false
             else -> throw IllegalArgumentException("signed: 1 or 0 (signed or unsigned)")
         }
     }

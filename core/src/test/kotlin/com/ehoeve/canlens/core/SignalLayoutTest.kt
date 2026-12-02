@@ -116,10 +116,13 @@ class SignalLayoutTest {
         for (word in listOf("motorola", "big", "be", "0", "big-endian", "Motorola"))
             assertFalse(word, SignalLayout.apply(big, mapOf("endian" to word), 8).littleEndian)
         assertTrue(SignalLayout.apply(big, mapOf("byteOrder" to "intel", "order" to "little", "endian" to "le"), 8).littleEndian)
-        for (word in listOf("1", "true", "yes", "signed", "+"))
+        // DBC writes a signed field as @1- and an unsigned one as @1+
+        for (word in listOf("1", "true", "yes", "signed", "-"))
             assertTrue(word, SignalLayout.apply(big, mapOf("signed" to word), 8).signed)
-        for (word in listOf("0", "false", "no", "unsigned", "-"))
+        for (word in listOf("0", "false", "no", "unsigned", "+"))
             assertFalse(word, SignalLayout.apply(big, mapOf("signed" to word), 8).signed)
+        assertTrue(dbc.withSignal(280, "DI_systemStatus", 8, SignalLayout.apply(big, mapOf("signed" to "-"), 8)).write().contains("SG_ big : 23|16@0-"))
+        assertTrue(dbc.withSignal(280, "DI_systemStatus", 8, SignalLayout.apply(big, mapOf("signed" to "+"), 8)).write().contains("SG_ big : 23|16@0+"))
         assertEquals(0.25, SignalLayout.apply(big, mapOf("factor" to "0,25"), 8).factor, 0.0)
         assertEquals(-1.0, SignalLayout.apply(big, mapOf("factor" to "-1"), 8).factor, 0.0)
         // the whole 8-byte frame is a real layout; one bit more is not
