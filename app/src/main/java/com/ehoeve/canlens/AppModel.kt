@@ -716,7 +716,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             if (stems.isEmpty()) found
             else found.map { s ->
                 if (s.signal.name !in stems) s
-                else Suggestion(s.message, s.signal, if ("same name as neighbouring bits" in s.evidence) s.evidence else s.evidence + " · same name as neighbouring bits", minOf(s.confidence, Fill.THIN), s.messageName)
+                else Suggestion(s.message, s.signal, if ("same name as neighbouring bits" in s.evidence) s.evidence else s.evidence + " · same name as neighbouring bits", minOf(s.confidence, Fill.THIN), s.messageName, overlaps = s.overlaps)
             }
         }
     }

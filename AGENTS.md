@@ -1,6 +1,6 @@
 # CANLens — agent notes
 
-Onboarding for people and agents working in [ehoeve786/canlens](https://github.com/ehoeve786/canlens). Claims below were checked against `main` at `a74b6db` (#27), `git ls-files`, README, Gradle, and `.github/workflows/build.yml`. Do not treat this as a substitute for the code.
+Onboarding for people and agents working in [ehoeve786/canlens](https://github.com/ehoeve786/canlens). Claims below were checked against `main` at `b6b5660` (#28), `git ls-files`, README, Gradle, and `.github/workflows/build.yml`. Do not treat this as a substitute for the code.
 
 ## Purpose
 
@@ -17,7 +17,7 @@ Two Gradle modules, JDK 17:
 
 **Logs:** openpilot `rlog`, candump, DashPilot CSV, Vector ASC, SavvyCAN/Cabana CSV; plain or zstd/bzip2/gzip. Recordings go to `Download/CANLens/<source>/<recording>/`; a new file starts in the same folder at 25 MiB compressed (`Recorder`, `Sources.kt`), or earlier when a file would be too big for the phone to load whole.
 
-**Decode / naming:** *Decode everything* lays out messages with no DBC entry. *Name the events* and *Fill in the bits* call an ordered chain of AI providers (Settings › Naming). *Check the community DBCs* downloads Tesla community files and offers signals the user’s DBCs lack, if they fit the frames seen (`AutoDecode.fromCommunity`).
+**Decode / naming:** *Decode everything* lays out messages with no DBC entry. *Name the events* and *Fill in the bits* call an ordered chain of AI providers (Settings › Naming). *Check the community DBCs* downloads Tesla community files and offers signals the user’s DBCs lack, if they fit the frames seen (`AutoDecode.fromCommunity`). `TeslaLayout` adds two layouts those files still get wrong on a 2023 heat-pump Model Y, as ticked suggestions (confidence 0.85) from Decode and from the community check: compressor `CMPD_state` on `0x2A7` (the files still have it on `0x2A8`; bits 52–53 are not a signal), and rear power `RearPower266` on `0x266` at `41|11@1- (0.5,0)` kW. Add writes them into the user’s own DBC. The downloaded files are not rewritten. Heat fields in bytes 2–4 of `0x266` stay. A correction that overlaps a loaded signal stays on the list (`Suggestion.overlaps`) until that same layout is saved.
 
 **Local Termux API:** HTTP on loopback `[::1]:62403` only, **off until turned on** in Settings. Read token (`Download/CANLens/api-token.txt`): `/status`, `/messages`, `/signals`, `/values`, `/changed`, `/stats`, `/list`. Full token (`api-token-write.txt`, only while *Allow changes* is on): also `/rename`, `/name`, `/plot`, `/open`. Paths for `/open` stay under `Download/CANLens` (`ApiLogPath`). All-files access (`SDK_INT >= R`) is needed for logs Termux copied there; CANLens’s own recordings are visible through MediaStore on Android 10+.
 
@@ -49,7 +49,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │       │   ├── LogReader.kt           # rlog, candump, CSV, ASC, compressed
 │       │   ├── Filter.kt              # frame filter language (bus, id, bytes, signals)
 │       │   ├── Analysis.kt            # value/correlation search, layout guesses
-│       │   ├── AutoDecode.kt          # automatic layout + fromCommunity
+│       │   ├── AutoDecode.kt          # automatic layout + fromCommunity + TeslaLayout overlay
+│       │   ├── TeslaLayout.kt         # bundled 0x2A7 compressor and 0x266 rear power
 │       │   ├── Fill.kt                # fill-in checks; few/thin confidence caps
 │       │   ├── Naming.kt              # AI provider clients and fallback chain
 │       │   ├── Align.kt               # clock offset between two recordings of one drive
@@ -64,6 +65,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │           ├── kotlin/com/ehoeve/canlens/core/
 │           │   ├── CoreTest.kt
 │           │   ├── AutoDecodeTest.kt
+│           │   ├── TeslaLayoutTest.kt
 │           │   ├── FillTest.kt
 │           │   ├── NamingTest.kt
 │           │   ├── StoreTest.kt
@@ -119,7 +121,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 
 | Path | Role |
 |---|---|
-| `core/.../AutoDecode.kt` | Automatic layout + `fromCommunity` (length, mux pages, always-0 skip, misfit marking, lower-bus copies). |
+| `core/.../AutoDecode.kt` | Automatic layout + `fromCommunity` (length, mux pages, always-0 skip, misfit marking, lower-bus copies) + `withTeslaLayout`. |
+| `core/.../TeslaLayout.kt` | Bundled 2023 Model Y layouts: `CMPD_state` on `0x2A7`, `RearPower266` at bits 41–51. Drops stale `0x2A8` `CMPD_*` (when `0x2A7` is in the log), stale `0x266` bits 0–10, overlapping `40\|8` / `48\|9` suggestions, and `CMPD_25huntModeActive`. |
 | `core/.../Fill.kt` | Validates “Fill in the bits” proposals; few-frames/flips cap (0.3); thin/once/edge cap (0.4); `sharedStem`. |
 | `core/.../Naming.kt` | Provider clients and fallback chain (Claude, Grok, Gemini, OpenRouter, Mistral, Custom). |
 | `core/.../FrameStore.kt` | In-order frame buffer (off-heap chunks), one writer, many readers. |
@@ -141,17 +144,20 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `app/.../Sources.kt` | USB DashKit I/O, log open, All-files vs MediaStore. |
 | `app/.../SecretStore.kt` | API keys encrypted with Android Keystore; left out of backup/transfer. |
 | `app/.../DbcState.kt` | Loaded DBC files, undo, export. |
-| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`. |
+| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `TeslaLayoutTest`, `ApiAccessTest`, `ApiLogPathTest`. |
 | `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; on `main`, publish `canlens.apk` to the `latest` release (`versionCode` = run number). |
 
-Community DBC URLs (in `SignalState.COMMUNITY`): opendbc `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, joshwardell `Model3CAN.dbc`.
+Community DBC URLs (in `SignalState.COMMUNITY`): opendbc `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, joshwardell `Model3CAN.dbc`. Corrections to those files live in `TeslaLayout` and are suggested on top; the downloads are not edited.
 
 ## Change history (this line of work)
 
-Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squash-merged.
+Latest change: `TeslaLayout` / `AutoDecode.withTeslaLayout`. Decode and *Check the community DBCs* suggest the compressor on `0x2A7` and rear power on `0x266` bits 41–51 (ticked, 0.85). The user adds them to their DBC. Stale community `CMPD_*` on `0x2A8` is hidden once `0x2A7` is in the log; stale `0x266` power at bits 0–10 is hidden; suggestions that overlap the new power field are hidden. Heat fields in bytes 2–4 are kept. No `CMPD_25huntModeActive`. No layouts invented for cabin heat `0x287` or front power `0x2E5`.
+
+Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squash-merged. #28 was squash-merged.
 
 | PR | What landed |
 |---|---|
+| [#28](https://github.com/ehoeve786/canlens/pull/28) `b6b5660` | A recording starts a new file in the same folder at 25 MiB compressed. Batches are not split. |
 | [#27](https://github.com/ehoeve786/canlens/pull/27) `a74b6db` | Community signals whose raw value is 0 on every applicable frame are skipped (mux: that page only); multiplexors and constant non-zero stay. AI names capped at **0.4** (below the 0.7 auto-tick) when the field changed only once, or every change is in the first/last **5%** of the log, capped at **30 s**; evidence e.g. `changed only once, only at end of log`. Same cap for sibling names that differ only by a trailing digit stem (`powerDownMode12`). Fill-in “few frames” (&lt;50) or “few flips” (&lt;6) still caps at **0.3**. |
 | [#26](https://github.com/ehoeve786/canlens/pull/26) `1309cb5` | Ordered naming chain with automatic fallback: Gemini, OpenRouter, Mistral, Claude, Grok, or a custom OpenAI-compatible base URL. Several keys per provider. Rate (60 s) / credits+auth (until process restart) / transient (15 s) cooldowns, then the next entry. Defaults: `gemini-3.5-flash-lite`, `openrouter/free`, `mistral-small-latest`, `claude-opus-5-5`, `grok-4.7`. Existing Claude/Grok keys migrate in. |
 | [#25](https://github.com/ehoeve786/canlens/pull/25) `8cf40cf` | Local API `/list` and `/open` for logs under `Download/CANLens`. `MANAGE_EXTERNAL_STORAGE` / `isExternalStorageManager()` only on **API 30+** (`SDK_INT >= R`); Android 10 uses MediaStore only. |
@@ -190,4 +196,4 @@ No `TODO`/`FIXME` markers in the Kotlin sources (`XXX` in DBC text is the standa
 - Release builds without `RELEASE_KEYSTORE` fail unless `-PallowDebugSignedRelease=true`. CI on this repo has the release key; forks do not.
 - Every push to `main` that passes build publishes [canlens.apk](https://github.com/ehoeve786/canlens/releases/download/latest/canlens.apk) on the `latest` release. Notes include the short SHA and `build N` (`github.run_number`).
 - Do not commit secrets, API keys, or token files. Keys live in `SecretStore` on the phone.
-- Suggestions are for review: 0.7+ start ticked; below 0.7 they sit with “unnamed fields” until that chip is on.
+- Suggestions are for review: 0.7+ start ticked; below 0.7 they sit with “unnamed fields” until that chip is on. Confirmed Tesla layouts in `TeslaLayout` are suggestions too (0.85), not a silent rewrite of a loaded DBC.

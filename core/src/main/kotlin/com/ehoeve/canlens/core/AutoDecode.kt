@@ -7,7 +7,16 @@ import kotlin.math.sqrt
  * A signal the automatic decoder proposes, why, and how sure it is (0..1). Meant to be reviewed, not trusted.
  * [messageName]: what to call the message when the DBC doesn't have it yet (NEW_<id> when null). [at]: the store time it is about, for an event.
  */
-class Suggestion(val message: FrameStore.Message, val signal: Signal, val evidence: String, val confidence: Double, val messageName: String? = null, val at: Int? = null)
+class Suggestion(
+    val message: FrameStore.Message,
+    val signal: Signal,
+    val evidence: String,
+    val confidence: Double,
+    val messageName: String? = null,
+    val at: Int? = null,
+    /** Shown even where a loaded signal already uses these bits: a correction laid over a stale field. */
+    val overlaps: Boolean = false,
+)
 
 /**
  * Decodes what can be decoded without a person: the layout of every message (fields, counters, verified checksums,
@@ -66,6 +75,58 @@ object AutoDecode {
         }
         return result
     }
+
+    /**
+     * [suggestions] with [TeslaLayout] laid over them: the bundled signals for messages this log actually has, and
+     * without the stale community signals those replace. A correction the loaded DBC already has, bit for bit, is not
+     * offered again. One whose bits a loaded signal still occupies is marked [Suggestion.overlaps] so the list keeps it.
+     */
+    fun withTeslaLayout(store: FrameStore, known: (FrameStore.Message) -> DbcMessage?, suggestions: List<Suggestion>): List<Suggestion> {
+        val corrections = teslaCorrections(store, known)
+        val cmpdMoved = store.messages.any { it.bus < 128 && it.id == TeslaLayout.CMPD && it.data.size == TeslaLayout.LENGTH }
+        val incoming = suggestions.filter { !it.evidence.startsWith("From CANLens") && !TeslaLayout.hides(it, cmpdMoved) }
+        val kept = incoming.filter { suggestion ->
+            corrections.none { it.message.index == suggestion.message.index && it.signal.bits.any { bit -> bit in suggestion.signal.bits } }
+        }
+        return corrections + kept
+    }
+
+    /** [TeslaLayout] for the messages of [store], skipping a higher bus that only repeats a lower one and a signal already saved. */
+    private fun teslaCorrections(store: FrameStore, known: (FrameStore.Message) -> DbcMessage?): List<Suggestion> {
+        val messages = store.messages
+        val layout = TeslaLayout.DBC
+        val asked = messages.filterTo(HashSet()) { message ->
+            message.bus < 128 && message.data.size == TeslaLayout.LENGTH && layout.messages[message.id]?.length == TeslaLayout.LENGTH
+        }
+        if (asked.isEmpty()) return emptyList()
+        val ids = asked.mapTo(HashSet()) { it.id }
+        val found = arrayOfNulls<List<Suggestion>>(messages.size)
+        for (batch in Analysis.batches(store, messages.filter { it.id in ids }.groupBy { it.id }.values.toList())) {
+            val loaded = Analysis.payloads(store, batch.flatten())
+            for (group in batch) {
+                for (message in group) if (message in asked) found[message.index] = teslaCorrection(message, group, loaded, known(message))
+                for (message in group) loaded.remove(message.index)
+            }
+        }
+        return found.flatMap { it.orEmpty() }
+    }
+
+    private fun teslaCorrection(message: FrameStore.Message, group: List<FrameStore.Message>, loaded: Map<Int, FrameStore.Payloads>, mine: DbcMessage?): List<Suggestion> {
+        val frames = loaded.getValue(message.index)
+        if (group.any { it.bus < message.bus && it.data.size == frames.length && copies(frames, loaded.getValue(it.index)) }) return emptyList()
+        val defined = TeslaLayout.DBC.messages.getValue(message.id)
+        val have = mine?.signals.orEmpty()
+        val name = defined.name.removePrefix("ID%X".format(message.id)).ifEmpty { defined.name }
+        return defined.signals.mapNotNull { signal ->
+            if (!signal.fits(message.data.size) || have.any { sameLayout(it, signal) }) return@mapNotNull null
+            val overlaps = have.any { other -> other.bits.any { it in signal.bits } }
+            Suggestion(message, signal, TeslaLayout.evidence(defined), TeslaLayout.CONFIDENCE, name, overlaps = overlaps)
+        }
+    }
+
+    private fun sameLayout(a: Signal, b: Signal) =
+        a.start == b.start && a.size == b.size && a.littleEndian == b.littleEndian && a.signed == b.signed &&
+            a.factor == b.factor && a.offset == b.offset && a.muxValue == b.muxValue
 
     /** A marker note that is a number read off the car: "range=312", "soc = 78.5", "temp = -3,5" (a decimal comma, and − or – for minus too). */
     val READING = Regex("""^(.+?)\s*=\s*([-−–]?\d+(?:[.,]\d+)?)$""")

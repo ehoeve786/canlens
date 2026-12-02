@@ -249,12 +249,15 @@ fun AutoDecodeScreen(model: AppModel, onBack: () -> Unit, onPlots: () -> Unit, o
     var showPlain by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    // what has been saved into a DBC since (from the editor, say) is no longer a suggestion: its bits are taken
+    // saved into a DBC since (from the editor, say) is no longer a suggestion: its bits are taken.
+    // a CANLens correction may share bits with a stale community signal; it stays until that same layout is saved
     val dbcs = model.dbc.files.toList()
     val all = remember(model.signals.autoResults, dbcs) {
         model.signals.autoResults.filter { s ->
             val known = model.dbc.decoder(s.message.bus, s.message.id)?.signals.orEmpty().filter { it.muxValue < 0 || s.signal.muxValue < 0 || it.muxValue == s.signal.muxValue }
-            s.signal.isMultiplexor || known.none { k -> k.bits.any { it in s.signal.bits } }
+            val signal = s.signal
+            val already = known.any { it.start == signal.start && it.size == signal.size && it.littleEndian == signal.littleEndian && it.signed == signal.signed && it.factor == signal.factor && it.offset == signal.offset && it.muxValue == signal.muxValue }
+            !already && (signal.isMultiplexor || s.overlaps || known.none { k -> k.bits.any { it in signal.bits } })
         }
     }
     // events: fields that changed together at one moment, by their number, to look at and name as one

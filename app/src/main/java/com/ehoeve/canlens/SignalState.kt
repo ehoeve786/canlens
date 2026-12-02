@@ -165,7 +165,8 @@ class SignalState(
                     val copies = if (ids.isEmpty()) emptyList() else AutoDecode.fromCommunity(store, known, loaded.map { d -> d.name to Dbc(d.name, d.messages.filterKeys { it in ids }) })
                         .filter { known(it.message) == null && key(it) !in rejected }
                     val copied = copies.filter { it.confidence >= NAMED }.mapTo(HashSet()) { it.message }
-                    copies + found.filter { it.message !in copied }
+                    // bundled Tesla corrections sit on top of guesses and of community copies, including where they overlap a stale field
+                    AutoDecode.withTeslaLayout(store, known, copies + found.filter { it.message !in copied }).filter { key(it) !in rejected }
                 }
             }
             if (started != generation) return@launch
@@ -174,7 +175,7 @@ class SignalState(
             val given = autoResults.filter { it.confidence >= NAMED }.associateBy { Triple(it.message, it.signal.start, it.signal.size) }
             autoResults = properNames(result.getOrDefault(emptyList()).map { s ->
                 given[Triple(s.message, s.signal.start, s.signal.size)]?.takeIf { s.confidence < NAMED }
-                    ?.let { Suggestion(s.message, s.signal.renamed(it.signal.name), s.evidence, NAMED, it.messageName, s.at) } ?: s
+                    ?.let { Suggestion(s.message, s.signal.renamed(it.signal.name), s.evidence, NAMED, it.messageName, s.at, s.overlaps) } ?: s
             })
             // decoding by itself during a stream: what is new is said, since nobody may be looking at the list
             val fresh = autoResults.filter { it.confidence >= NAMED && key(it) !in named }
@@ -222,16 +223,17 @@ class SignalState(
                 }
                 else -> null
             }
-            if (own == null) s else Suggestion(s.message, s.signal.renamed("${prefixOf(s.message)}_$own"), s.evidence, s.confidence, s.messageName, s.at)
+            if (own == null) s else Suggestion(s.message, s.signal.renamed("${prefixOf(s.message)}_$own"), s.evidence, s.confidence, s.messageName, s.at, s.overlaps)
         }
         val seen = renamed.groupingBy { it.message to it.signal.name }.eachCount()
         return renamed.map { s -> if ((seen[s.message to s.signal.name] ?: 0) < 2) s
-            else Suggestion(s.message, s.signal.renamed(s.signal.name + s.signal.start), s.evidence, s.confidence, s.messageName, s.at) }
+            else Suggestion(s.message, s.signal.renamed(s.signal.name + s.signal.start), s.evidence, s.confidence, s.messageName, s.at, s.overlaps) }
     }
 
     /**
      * Downloads the community's Tesla DBCs (opendbc's, and joshwardell's model3dbc) and lists what they know about
-     * the messages here that the loaded DBCs don't, next to Decode's own suggestions.
+     * the messages here that the loaded DBCs don't, next to Decode's own suggestions. TeslaLayout
+     * is applied on top, and still is when the download fails.
      */
     fun checkCommunity() {
         if (decoding || store.frameCount == 0L) return
@@ -240,25 +242,32 @@ class SignalState(
         val started = generation
         decodeJob = scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val community = COMMUNITY.map { (name, url) -> name to Dbc.parse(URL(url).openConnection().apply { connectTimeout = 15_000; readTimeout = 30_000 }.getInputStream().use { it.readBytes().toString(Charsets.ISO_8859_1) }, name) }
-                    // the same id seen on several buses but saved in one file (the party DBC is for all buses): once
-                    AutoDecode.fromCommunity(store, { dbc.decoder(it.bus, it.id) }, community).distinctBy { Triple(dbc.target(it.message), it.message.id, it.signal.name) }.filter { key(it) !in rejected }
+                val downloaded = runCatching {
+                    COMMUNITY.map { (name, url) -> name to Dbc.parse(URL(url).openConnection().apply { connectTimeout = 15_000; readTimeout = 30_000 }.getInputStream().use { it.readBytes().toString(Charsets.ISO_8859_1) }, name) }
                 }
+                val known = { message: FrameStore.Message -> dbc.decoder(message.bus, message.id) }
+                // the same id seen on several buses but saved in one file (the party DBC is for all buses): once
+                val listed = downloaded.getOrNull()?.let { community ->
+                    AutoDecode.fromCommunity(store, known, community).distinctBy { Triple(dbc.target(it.message), it.message.id, it.signal.name) }
+                }.orEmpty()
+                downloaded.exceptionOrNull() to AutoDecode.withTeslaLayout(store, known, listed).filter { key(it) !in rejected }
             }
             if (started != generation) return@launch
-            result.onSuccess { found -> autoResults = autoResults.filter { !it.evidence.startsWith("From ") } + found }
-            autoStatus = result.fold(
-                { found ->
+            val (error, found) = result
+            if (error == null || found.isNotEmpty()) autoResults = autoResults.filter { !it.evidence.startsWith("From ") } + found
+            val failed = error?.let { " Couldn't get the community DBCs (${it.message ?: it.javaClass.simpleName})." }.orEmpty()
+            autoStatus = when {
+                error != null && found.isEmpty() -> "Couldn't get the community DBCs: ${error.message ?: error.javaClass.simpleName}"
+                else -> {
                     val fit = found.count { it.confidence >= NAMED }
+                    val where = if (found.any { it.evidence.startsWith("From CANLens") }) "the community DBCs and CANLens" else "the community DBCs"
                     when {
                         found.isEmpty() -> "The community DBCs know nothing your DBCs don't"
-                        fit == found.size -> "$fit signals from the community DBCs, ticked: check them on a plot before you rely on them"
-                        else -> "$fit signals from the community DBCs fit and are ticked; ${found.size - fit} don't fit your frames (among the unnamed fields, each with the reason)"
+                        fit == found.size -> "$fit signals from $where, ticked: check them on a plot before you rely on them$failed"
+                        else -> "$fit signals from $where fit and are ticked; ${found.size - fit} don't fit your frames (among the unnamed fields, each with the reason)$failed"
                     }
-                },
-                { "Couldn't get the community DBCs: ${it.message ?: it.javaClass.simpleName}" },
-            )
+                }
+            }
             decoding = false
         }
     }
@@ -329,7 +338,7 @@ class SignalState(
             val own = if (words.size > 1 && words[0].equals(prefix, true)) words.drop(1) else words
             val camel = own[0].replaceFirstChar(Char::lowercaseChar) + own.drop(1).joinToString("") { it.replaceFirstChar(Char::uppercaseChar) }
             val twin = fields.count { it.message === s.message } > 1
-            Suggestion(s.message, s.signal.renamed("${prefix}_" + camel + if (twin) s.signal.start.toString() else ""), s.evidence, NAMED, at = s.at)
+            Suggestion(s.message, s.signal.renamed("${prefix}_" + camel + if (twin) s.signal.start.toString() else ""), s.evidence, NAMED, at = s.at, overlaps = s.overlaps)
         }
     }
 
@@ -362,7 +371,7 @@ class SignalState(
             ?: autoResults.firstOrNull { it.message === s.message && it.signal.isMultiplexor }?.signal
         val reason = Fill.thin(store.payloads(s.message), signal, mux, store.firstTime, store.lastTime)
         val confidence = Fill.confidence(NAMED, if (reason != null) Fill.THIN else 1.0)
-        autoResults = autoResults.filter { it !in merged }.map { if (it === s) Suggestion(it.message, signal, it.evidence + (reason?.let { r -> " · $r" } ?: ""), confidence, it.messageName, it.at) else it }
+        autoResults = autoResults.filter { it !in merged }.map { if (it === s) Suggestion(it.message, signal, it.evidence + (reason?.let { r -> " · $r" } ?: ""), confidence, it.messageName, it.at, it.overlaps) else it }
         return key(Suggestion(s.message, signal, "", confidence, s.messageName, s.at))
     }
 
@@ -376,13 +385,13 @@ class SignalState(
         if (down.isEmpty()) return
         autoResults = autoResults.map { s ->
             if (s !in down) s
-            else Suggestion(s.message, s.signal, if ("same name as neighbouring bits" in s.evidence) s.evidence else s.evidence + " · same name as neighbouring bits", minOf(s.confidence, Fill.THIN), s.messageName, s.at)
+            else Suggestion(s.message, s.signal, if ("same name as neighbouring bits" in s.evidence) s.evidence else s.evidence + " · same name as neighbouring bits", minOf(s.confidence, Fill.THIN), s.messageName, s.at, s.overlaps)
         }
     }
 
     /** Gives [old] another [signal] (a name, value names), as the user or the assistant chose: listed with the named ones. */
     fun rename(old: Suggestion, signal: Signal) {
-        autoResults = autoResults.map { if (it === old) Suggestion(it.message, signal, it.evidence, maxOf(it.confidence, NAMED), it.messageName, it.at) else it }
+        autoResults = autoResults.map { if (it === old) Suggestion(it.message, signal, it.evidence, maxOf(it.confidence, NAMED), it.messageName, it.at, it.overlaps) else it }
     }
 
     /** Turns down [fields] (an event's) whatever they are, remembered like any rejection. */
