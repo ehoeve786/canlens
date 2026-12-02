@@ -138,11 +138,11 @@ fun SettingsSheet(model: AppModel, onClose: () -> Unit) {
                 "Download/CANLens/${LocalApi.READ_FILE} while this is on. Any app allowed to read all of Downloads can read it too.")
             if (model.apiEnabled) {
                 Row(Modifier.fillMaxWidth().toggleable(model.apiWrites, role = Role.Switch) { model.allowApiWrites(it) }, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Allow changes (rename, name, plot, open)", Modifier.weight(1f))
+                    Text("Allow changes (rename, layout, name, plot, open)", Modifier.weight(1f))
                     Switch(model.apiWrites, null)
                 }
-                Hint(if (model.apiWrites) "Changes need the full token, in Download/CANLens/${LocalApi.WRITE_FILE} while this is on. Renames are written to your DBC files."
-                    else "Only looking: renaming signals, naming events and plotting are refused.")
+                Hint(if (model.apiWrites) "Changes need the full token, in Download/CANLens/${LocalApi.WRITE_FILE} while this is on. Renames and layout changes are written to your DBC files."
+                    else "Only looking: renaming signals, changing a layout, naming events and plotting are refused.")
                 val tokens = model.apiTokens
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { if (tokens >= 0) clipboard.setText(AnnotatedString(model.apiReadToken)) }) { Text("Copy read token") }

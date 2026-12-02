@@ -11,8 +11,8 @@ import java.security.SecureRandom
 object ApiAccess {
     enum class Level { NONE, READ, FULL }
 
-    /** The requests that change something: a DBC file (rename, name), what the screen shows (plot), or which log is open. */
-    val WRITES = setOf("/rename", "/name", "/plot", "/open")
+    /** The requests that change something: a DBC (rename, layout, name), what the screen shows (plot), or which log is open. */
+    val WRITES = setOf("/rename", "/layout", "/name", "/plot", "/open")
 
     /** The access [given] grants; tokens are compared in constant time. An empty token grants nothing. */
     fun level(given: String, full: String, read: String): Level = when {

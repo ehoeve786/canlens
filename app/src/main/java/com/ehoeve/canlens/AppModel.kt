@@ -325,10 +325,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Signals in the open data whose name, or whose message's name or id ("575", "0x575"), contains [query] and that
-     * are not plotted yet; with the message's name. Decoded ones, then Decode's suggestions not in a DBC yet.
+     * Signals in the open data whose name, or whose message's name or id ("575", "0x575"), contains [query],
+     * with the message's name. Decoded ones, then Decode's suggestions not in a DBC yet.
+     * [includePlotted]: the search omits signals already on a plot; the local API includes them so a read can see their layout.
      */
-    fun signalsMatching(query: String, limit: Int): List<Pair<PlotKey, String>> {
+    fun signalsMatching(query: String, limit: Int, includePlotted: Boolean = false): List<Pair<PlotKey, String>> {
         val needle = query.trim().lowercase().removePrefix("0x")
         val found = ArrayList<Pair<PlotKey, String>>()
         if (needle.isEmpty()) return found
@@ -340,14 +341,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             for (signal in decoder.signals) {
                 if (!wholeMessage && needle !in signal.name.lowercase()) continue
                 val key = PlotKey(message.bus, message.id, signal.name)
-                if (key !in plot.keys) found += key to decoder.name
+                if (includePlotted || key !in plot.keys) found += key to decoder.name
                 if (found.size == limit) return found
             }
         }
         for (s in signals.autoResults) {
             if (s.message.bus >= 128 || (needle !in s.signal.name.lowercase() && needle !in hexId(s.message.id).lowercase())) continue
             val key = PlotKey(s.message.bus, s.message.id, s.signal.name)
-            if (key !in plot.keys && found.none { it.first == key }) found += key to "Decode's suggestion"
+            if ((includePlotted || key !in plot.keys) && found.none { it.first == key }) found += key to "Decode's suggestion"
             if (found.size == limit) break
         }
         return found
@@ -499,7 +500,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** Whether the local API runs: off until turned on in Settings. */
     var apiEnabled by mutableStateOf(preferences.getBoolean(LocalApi.ENABLED, false)); private set
-    /** Whether it may change things (rename, name, plot), with the full token. */
+    /** Whether it may change things (rename, layout, name, plot, open), with the full token. */
     var apiWrites by mutableStateOf(api.writesAllowed); private set
     /** Goes up when the tokens are made new, for Settings to show them again. */
     var apiTokens by mutableIntStateOf(0); private set

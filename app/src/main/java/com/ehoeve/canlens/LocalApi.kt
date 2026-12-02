@@ -11,6 +11,8 @@ import android.os.Looper
 import android.provider.MediaStore
 import com.ehoeve.canlens.core.ApiAccess
 import com.ehoeve.canlens.core.ApiLogPath
+import com.ehoeve.canlens.core.Signal
+import com.ehoeve.canlens.core.SignalLayout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -34,7 +36,7 @@ import kotlin.concurrent.thread
  * HTTP on the loopback address, which on Android is [::1]:[PORT] (IPv6), nothing reachable from the network. Off until
  * turned on in Settings. Two tokens (an app can't reach another's Unix socket, so a token stands in for who asks):
  * the read token, in `Download/CANLens/api-token.txt`, only looks; the full token may also change things ([ApiAccess.WRITES]:
- * rename, name, plot, open), only while Settings allows changes, and only then is it written to `Download/CANLens/api-token-write.txt`.
+ * rename, layout, name, plot, open), only while Settings allows changes, and only then is it written to `Download/CANLens/api-token-write.txt`.
  * Apps that may read all of Downloads can read both files, so changes stay off unless wanted; Settings makes new tokens.
  * With curl:
  * `curl -s "http://[::1]:62403/status?t=$(cat /sdcard/Download/CANLens/api-token.txt)"`.
@@ -42,7 +44,8 @@ import kotlin.concurrent.thread
  *
  * - /status: frames, messages, span, source, cursor, markers, what is plotted
  * - /messages?q=: messages whose id or DBC name holds q, with their rates
- * - /signals?q=: signals (DBC ones, then Decode's suggestions) whose name, message name or id holds q
+ * - /signals?q=: signals (DBC ones, then Decode's suggestions, plotted ones included) whose name, message name or id holds q,
+ *   each with start, length, order (intel or motorola), signed, factor and offset. key=bus:id:signal reads that one.
  * - /values?keys=bus:id:signal,…&from=&to=: each signal's value at the start and at every change (2000 at most)
  * - /changed?from=&to=: the rarely-changing named signals that changed in that stretch, rarest first
  * - /stats: the comma's and the DashKit's stats and latest log lines, when streaming from them
@@ -52,6 +55,10 @@ import kotlin.concurrent.thread
  * - /plot?list=: a plot list (`bus:id:signal`, `@seconds=note`), plotted and marked on the screen
  * - /rename?key=bus:id:signal&name=VCSEC_driverPresent[&values=1:IN,0:OUT]: renames one signal, a DBC's or one of
  *   Decode's suggestions, with value names if given; /rename?message=bus:id&name=UNK_26D renames a message
+ * - /layout?key=bus:id:signal[&start=][&length= or size=][&order=intel|motorola][&signed=1|0][&factor=][&offset=]:
+ *   changes that signal in the DBC the app has loaded (the same write as a rename, history included). A field left
+ *   out stays. order also accepts endian= or byteOrder= (little/le/1, big/be/0). An invalid layout is an error and
+ *   is not written. The response is the layout /signals will return for that key.
  * - /name?event=1&name=driver out: names an event's fields as the DBCs do (VCFRONT_driverOut), as its chip in Decode does
  * - /open?path=: opens one log (or every log under a folder) under Download/CANLens; paths=a,b opens several. Waits until loaded.
  */
@@ -221,7 +228,7 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
                     else JSONObject().put("key", "${m.bus}:${hexId(m.id)}").put("name", name ?: JSONObject.NULL).put("frames", m.count).put("hz", "%.1f".format(m.rate))
                 }.take(LIMIT))
             }
-            "/signals" -> JSONArray(model.signalsMatching(query["q"].orEmpty(), LIMIT).map { (k, message) -> JSONObject().put("key", key(k)).put("message", message) })
+            "/signals" -> signals(query, ::key)
             "/values" -> {
                 val from = time("from", Int.MIN_VALUE)
                 val to = time("to", Int.MAX_VALUE)
@@ -275,6 +282,7 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
                 runBlocking(Dispatchers.Main) { if (suggestion == null) model.dbc.saveSignal(message, renamed, k.signal) else model.signals.rename(suggestion, renamed) }
                 JSONObject().put("renamed", key(PlotKey(k.bus, k.id, name)))
             }
+            "/layout" -> layout(query, ::key)
             "/stats" -> JSONObject()
                 .put("comma", model.live.comma?.let { c -> JSONObject().put("device", c.device).put("buses", c.buses).put("processes", c.processes).put("log", JSONArray(c.log().takeLast(LOG_LINES))) } ?: JSONObject.NULL)
                 .put("dashkit", (model.live.commaDashKit ?: model.tx.status)?.let { d ->
@@ -282,8 +290,59 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
                 } ?: JSONObject.NULL)
             "/list" -> listLogs(query["q"].orEmpty())
             "/open" -> openLogs(query["paths"] ?: query["path"] ?: throw IOException("path= or paths= under Download/CANLens wanted"))
-            else -> throw IOException("unknown path $path: /status /messages /signals /values /changed /list /plot /stats /name /rename /open")
+            else -> throw IOException("unknown path $path: /status /messages /signals /values /changed /list /plot /stats /name /rename /layout /open")
         }.toString()
+    }
+
+    /**
+     * Signals with their layout. `key=` is that one signal; otherwise `q=` matches name, message name or id,
+     * plotted signals included, so a layout written by [layout] can be read back.
+     */
+    private fun signals(query: Map<String, String>, format: (PlotKey) -> String): JSONArray {
+        if ("key" in query) {
+            val k = model.plotList(query["key"].orEmpty())?.first?.singleOrNull() ?: throw IOException("key=bus:id:signal wanted")
+            val found = model.signalOf(k) ?: throw IOException("${format(k)}: no such signal")
+            val message = if (found.third) found.first.name else "Decode's suggestion"
+            return JSONArray().put(layoutJson(format(k), found.second, message))
+        }
+        return JSONArray(model.signalsMatching(query["q"].orEmpty(), LIMIT, includePlotted = true).map { (k, message) ->
+            val signal = model.signalOf(k)?.second
+            if (signal == null) JSONObject().put("key", format(k)).put("message", message) else layoutJson(format(k), signal, message)
+        })
+    }
+
+    /**
+     * Updates one signal in the loaded DBC and writes it the way a rename does: [DbcState.saveSignal] replaces the
+     * in-memory definition before this returns, then the private copy, the outside file and the history backup.
+     */
+    private fun layout(query: Map<String, String>, format: (PlotKey) -> String): JSONObject {
+        val k = model.plotList(query["key"].orEmpty())?.first?.singleOrNull() ?: throw IOException("key=bus:id:signal wanted")
+        val label = format(k)
+        val frame = model.store.messages.firstOrNull { it.bus == k.bus && it.id == k.id } ?: throw IOException("$label: message not in the open data")
+        val (decoder, signal) = model.dbc.loadedSignal(k.bus, k.id, k.signal) ?: throw IOException("$label: not a signal in a loaded DBC")
+        val updated = try {
+            SignalLayout.apply(signal, query, maxOf(decoder.length, frame.data.size))
+        } catch (e: IllegalArgumentException) {
+            throw IOException("$label: ${e.message ?: "invalid layout"}")
+        }
+        // the same layout again would rewrite the message and drop the file's original text for it
+        val same = updated.start == signal.start && updated.size == signal.size && updated.littleEndian == signal.littleEndian &&
+            updated.signed == signal.signed && updated.factor == signal.factor && updated.offset == signal.offset
+        if (!same) runBlocking(Dispatchers.Main) { model.dbc.saveSignal(frame, updated, signal.name) }
+        return layoutJson(label, updated)
+    }
+
+    /** [signal]'s layout as `/layout` and `/signals` report it. [message] is the DBC message name, when this is a list row. */
+    private fun layoutJson(key: String, signal: Signal, message: String? = null): JSONObject {
+        val out = JSONObject().put("key", key)
+        if (message != null) out.put("message", message)
+        for ((name, value) in SignalLayout.describe(signal)) when (value) {
+            is Boolean -> out.put(name, value)
+            is Int -> out.put(name, value)
+            is Double -> out.put(name, value)
+            else -> out.put(name, value.toString())
+        }
+        return out
     }
 
     /** Log files under Download/CANLens: MediaStore rows the app can see, and the folder tree when All files access is on. */
