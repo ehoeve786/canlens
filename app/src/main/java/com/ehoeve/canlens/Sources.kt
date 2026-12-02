@@ -132,6 +132,8 @@ class Recorder(
     private var rollAt = -1
     private var closed = false
     @Volatile private var failed = false
+    /** Compressed bytes that have reached the current file. Touched only on the writer thread, so set up before it starts. */
+    private var written = CountingStream(java.io.OutputStream.nullOutputStream())
 
     init { thread(name = "recorder") { writeAll() } }
 
@@ -183,13 +185,15 @@ class Recorder(
                     rollAt = -1
                     done = closed
                 }
-                if (roll >= 0) {
-                    writer!!.append(text, 0, roll)
+                // a size split ends the file after whole batches, so every line lands in exactly one file
+                val at = if (roll >= 0) roll else text.length
+                writer!!.append(text, 0, at)
+                if (roll >= 0 || (!done && written.count >= MAX_FILE_BYTES)) {
                     writer.close()
                     writer = null
                     writer = open(fileName())
-                    writer.append(text, roll, text.length)
-                } else writer!!.append(text)
+                    writer.append(text, at, text.length)
+                }
                 if (done) break
             }
         } catch (e: Exception) {
@@ -214,7 +218,8 @@ class Recorder(
         val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Can't create $name in Downloads")
         // zstd as it is written: about a tenth of the size, and the reader takes it as it is, a cut-off end included
         val writer = try {
-            ZstdOutputStream(context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name")).bufferedWriter(Charsets.US_ASCII)
+            written = CountingStream(context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name"))
+            ZstdOutputStream(written).bufferedWriter(Charsets.US_ASCII)
         } catch (e: Exception) {
             // no empty file left behind in Downloads
             runCatching { context.contentResolver.delete(uri, null, null) }
@@ -224,10 +229,18 @@ class Recorder(
         return writer
     }
 
+    private class CountingStream(out: java.io.OutputStream) : java.io.FilterOutputStream(out) {
+        var count = 0L; private set
+        override fun write(b: Int) { out.write(b); count++ }
+        override fun write(b: ByteArray, off: Int, len: Int) { out.write(b, off, len); count += len }
+    }
+
     private companion object {
         /** About a quarter second of a busy stream: the writer takes it then, or every [FLUSH_MS]. */
         const val BUFFER_CHARS = 64 * 1024
         const val FLUSH_MS = 200L
+        /** A new file of the recording starts once the current one holds this many compressed bytes (25 MiB). */
+        const val MAX_FILE_BYTES = 25L * 1024 * 1024
     }
 }
 
