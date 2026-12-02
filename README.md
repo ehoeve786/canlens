@@ -24,6 +24,7 @@ An Android app for reverse engineering CAN buses: reads logs and live streams, d
 - **Saving**: from Frames, the listed frames (all, or those the filter lets through; optionally only between marks A and B) as a candump log or a `time,addr,bus,data` CSV. From Plots, the plotted signals' values as CSV.
 - **Finding signals**:
   - A bit grid per message shaded by how often each bit flips, and a history strip of the payload over time.
+  - Share (Message tab): the message as text for a chat or an issue: bus, id, name, rate, the frame at the cursor and its signals as DBC lines.
   - Marks A and B around the moment you did something in the car: *Changed only in A–B* lists the messages, and highlights the bits, that changed then and at no other time.
   - Markers: note what you did while recording; they are written into the recording and come back when it is opened.
   - *Find signal* by value (what the value was at moments you pick) or by a known signal it moves with.

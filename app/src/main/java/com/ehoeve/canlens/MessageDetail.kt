@@ -62,7 +62,10 @@ import androidx.compose.ui.unit.dp
 import com.ehoeve.canlens.core.Analysis
 import com.ehoeve.canlens.core.BitSummary
 import com.ehoeve.canlens.core.Fill
+import android.content.Intent
+import androidx.compose.ui.platform.LocalContext
 import com.ehoeve.canlens.core.FrameStore
+import com.ehoeve.canlens.core.MessageShare
 import com.ehoeve.canlens.core.Signal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -72,6 +75,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameStore.Message) -> Unit, onPlots: () -> Unit) {
+    val context = LocalContext.current
     var transmitting by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<String?>(null) }
     val revision = model.revision
@@ -218,7 +222,16 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
     Scaffold(
         topBar = {
             TopAppBar(
-                actions = { if (model.dbc.canUndo) TextButton(onClick = { model.dbc.undo() }) { Text("Undo") }; TextButton(onClick = { transmitting = true }) { Text("Send") } },
+                actions = {
+                    if (model.dbc.canUndo) TextButton(onClick = { model.dbc.undo() }) { Text("Undo") }
+                    // the message as text, to paste into a chat or an issue
+                    TextButton(onClick = {
+                        val text = MessageShare.text(message.bus, message.id, decoder?.name ?: "Message ${hexId(message.id)}", message.count, message.rate, signals, frame,
+                            if (following) null else seconds(cursor).toDouble())
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share ${hexId(message.id)}"))
+                    }) { Text("Share") }
+                    TextButton(onClick = { transmitting = true }) { Text("Send") }
+                },
                 title = {
                     Column {
                         // tap the name to rename the message
