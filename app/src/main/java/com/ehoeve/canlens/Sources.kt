@@ -133,7 +133,7 @@ class Recorder(
     private var closed = false
     @Volatile private var failed = false
     /** Compressed bytes that have reached the current file. Touched only on the writer thread, so set up before it starts. */
-    private var written = CountingStream(java.io.OutputStream.nullOutputStream())
+    private var written: CountingStream? = null
 
     init { thread(name = "recorder") { writeAll() } }
 
@@ -188,7 +188,7 @@ class Recorder(
                 // a size split ends the file after whole batches, so every line lands in exactly one file
                 val at = if (roll >= 0) roll else text.length
                 writer!!.append(text, 0, at)
-                if (roll >= 0 || (!done && written.count >= MAX_FILE_BYTES)) {
+                if (roll >= 0 || (!done && (written?.count ?: 0L) >= MAX_FILE_BYTES)) {
                     writer.close()
                     writer = null
                     writer = open(fileName())
@@ -218,8 +218,9 @@ class Recorder(
         val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Can't create $name in Downloads")
         // zstd as it is written: about a tenth of the size, and the reader takes it as it is, a cut-off end included
         val writer = try {
-            written = CountingStream(context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name"))
-            ZstdOutputStream(written).bufferedWriter(Charsets.US_ASCII)
+            val counted = CountingStream(context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name"))
+            written = counted
+            ZstdOutputStream(counted).bufferedWriter(Charsets.US_ASCII)
         } catch (e: Exception) {
             // no empty file left behind in Downloads
             runCatching { context.contentResolver.delete(uri, null, null) }
