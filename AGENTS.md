@@ -155,7 +155,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
-| this change | `/layout` `signed=-` is signed and `signed=+` is unsigned, matching a DBC (`@1-` / `@1+`). `1`, `true`, `yes` and `signed` stay signed; `0`, `false`, `no` and `unsigned` stay unsigned. |
+| [#31](https://github.com/ehoeve786/canlens/pull/31) | `/layout` `signed=-` is signed and `signed=+` is unsigned, matching a DBC (`@1-` / `@1+`). `1`, `true`, `yes` and `signed` stay signed; `0`, `false`, `no` and `unsigned` stay unsigned. |
 | [#30](https://github.com/ehoeve786/canlens/pull/30) `ba60850` | Local API `/layout` updates one loaded signal’s start bit, length, byte order, sign, factor and offset (`DbcState.saveSignal`, so the running DBC changes, with the usual file and history write). Omitted fields stay. Invalid layouts return a JSON error. `/signals` includes the layout (`key=` reads one). |
 | [#28](https://github.com/ehoeve786/canlens/pull/28) `b6b5660` | Recordings roll to a new file in the same folder at 25 MiB compressed. A batch is not split. |
 | [#27](https://github.com/ehoeve786/canlens/pull/27) `a74b6db` | Community signals whose raw value is 0 on every applicable frame are skipped (mux: that page only); multiplexors and constant non-zero stay. AI names capped at **0.4** (below the 0.7 auto-tick) when the field changed only once, or every change is in the first/last **5%** of the log, capped at **30 s**; evidence e.g. `changed only once, only at end of log`. Same cap for sibling names that differ only by a trailing digit stem (`powerDownMode12`). Fill-in “few frames” (&lt;50) or “few flips” (&lt;6) still caps at **0.3**. |
