@@ -54,6 +54,11 @@ class LiveState(
     var phoneSensors: Boolean
         get() = phoneSensorsState.value
         set(value) { phoneSensorsState.value = value; preferences.edit { putBoolean("phoneSensors", value) } }
+    /** Whether a stream starts its recording by itself, as it starts. */
+    private val autoRecordState = mutableStateOf(preferences.getBoolean("autoRecord", true))
+    var autoRecord: Boolean
+        get() = autoRecordState.value
+        set(value) { autoRecordState.value = value; preferences.edit { putBoolean("autoRecord", value) } }
 
     init {
         // left by the DashKit's Wi-Fi link, which its firmware no longer has: the install key, the hotspot's name, its address
@@ -208,6 +213,8 @@ class LiveState(
         recorded = null
         onStart()
         source = from
+        // after source is set: the recording's folder is named for it. A stream that is recording keeps its file across reconnects
+        if (autoRecord) setRecording(true)
         LiveService.title = { (if (recording != null) "Recording · " else "Live · ") + name }
         LiveService.status = { "${store.frameCount} frames, ${store.messages.size} messages" + (recording?.let { " · Download/CANLens/$it" } ?: "") }
         LiveService.stop = { stop() }

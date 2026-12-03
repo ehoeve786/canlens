@@ -372,6 +372,13 @@ private fun LiveSheet(model: AppModel, onClose: () -> Unit) {
                         Switch(model.live.phoneSensors, null)
                     }
                     if (model.live.phoneSensors) gpsNote?.let { Hint(it) }
+                    Row(Modifier.fillMaxWidth().toggleable(model.live.autoRecord, role = Role.Switch) { model.live.autoRecord = it }, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Record when a stream starts")
+                            Hint("Each stream goes to its own file in Download/CANLens; stop it with Record")
+                        }
+                        Switch(model.live.autoRecord, null)
+                    }
                     SourceRow("comma over Wi-Fi", address.trim().ifEmpty { "Found on this phone's Wi-Fi or hotspot" }, { go { model.live.startComma(address) } }) { page = LivePage.COMMA }
                     SourceRow("DashKit over USB", "Its USB-C port plugged into this phone", { go { model.live.startDashKit() } }) { page = LivePage.DASHKIT }
                 }
