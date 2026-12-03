@@ -15,7 +15,7 @@ Two Gradle modules, JDK 17:
 
 **Live sources (current):** a comma device over Wi-Fi (openpilot `can` service on ZeroMQ; optional dashkitd chassis bus as candump on port 62401 → bus 3); a DashKit on the phone’s USB-C port. The DashKit’s Wi-Fi link was removed in #20. Bluetooth LE is for **transmit** when the DashKit’s USB port belongs to a comma 3X (`DashKitBle`), not a live frame source.
 
-**Logs:** openpilot `rlog`, candump, DashPilot CSV, Vector ASC, SavvyCAN/Cabana CSV; plain or zstd/bzip2/gzip. Recordings go to `Download/CANLens/<source>/<recording>/`; a new file starts in the same folder at 25 MiB compressed (`Recorder`, `Sources.kt`), or earlier when a file would be too big for the phone to load whole.
+**Logs:** openpilot `rlog`, candump, DashPilot CSV, Vector ASC, SavvyCAN/Cabana CSV; plain or zstd/bzip2/gzip. Recordings go to `Download/CANLens/<source>/<recording>/`; a stream starts its recording at its first frame unless *Record when a stream starts* is off (`LiveState.autoRecord`, on by default); a new file starts in the same folder at 25 MiB compressed (`Recorder`, `Sources.kt`), or earlier when a file would be too big for the phone to load whole.
 
 **Decode / naming:** *Decode everything* lays out messages with no DBC entry. *Name the events* and *Fill in the bits* call an ordered chain of AI providers (Settings › Naming). *Check the community DBCs* downloads Tesla community files and offers signals the user’s DBCs lack, if they fit the frames seen (`AutoDecode.fromCommunity`).
 

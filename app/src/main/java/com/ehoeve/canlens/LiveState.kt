@@ -54,6 +54,13 @@ class LiveState(
     var phoneSensors: Boolean
         get() = phoneSensorsState.value
         set(value) { phoneSensorsState.value = value; preferences.edit { putBoolean("phoneSensors", value) } }
+    /** Whether a stream starts its recording by itself, at its first frame. */
+    private val autoRecordState = mutableStateOf(preferences.getBoolean("autoRecord", true))
+    /** A stream that starts its recording at its first frame, so no file is made for a stream that gets no frames. */
+    private var pendingAutoRecord = false
+    var autoRecord: Boolean
+        get() = autoRecordState.value
+        set(value) { autoRecordState.value = value; preferences.edit { putBoolean("autoRecord", value) } }
 
     init {
         // left by the DashKit's Wi-Fi link, which its firmware no longer has: the install key, the hotspot's name, its address
@@ -208,6 +215,7 @@ class LiveState(
         recorded = null
         onStart()
         source = from
+        pendingAutoRecord = autoRecord
         LiveService.title = { (if (recording != null) "Recording · " else "Live · ") + name }
         LiveService.status = { "${store.frameCount} frames, ${store.messages.size} messages" + (recording?.let { " · Download/CANLens/$it" } ?: "") }
         LiveService.stop = { stop() }
@@ -219,6 +227,7 @@ class LiveState(
         val sink = FrameSink { time, bus, id, data, offset, length ->
             synchronized(store) {
                 if (mine != generation) return@FrameSink false
+                if (pendingAutoRecord && recorder == null) setRecording(true)
                 recorder?.let { r ->
                     r.write(bus, id, data, offset, length)
                     // the recorder's own thread makes the new file: nothing here waits on storage
@@ -291,6 +300,7 @@ class LiveState(
      * own thread's work; what the screen shows of them is set here, on the main thread, as they come.
      */
     fun setRecording(on: Boolean): Unit = synchronized(store) {
+        pendingAutoRecord = false
         if (on == (recorder != null)) return@synchronized
         recordedFrames = 0
         if (on) {
