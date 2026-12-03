@@ -1,6 +1,6 @@
 # CANLens — agent notes
 
-Onboarding for people and agents working in [ehoeve786/canlens](https://github.com/ehoeve786/canlens). Claims below were checked against `main` at `a74b6db` (#27), `git ls-files`, README, Gradle, and `.github/workflows/build.yml`. Do not treat this as a substitute for the code.
+Onboarding for people and agents working in [ehoeve786/canlens](https://github.com/ehoeve786/canlens). Claims below were checked against `main` at `0d44a97` (#33), `git ls-files`, README, Gradle, and `.github/workflows/build.yml`. Do not treat this as a substitute for the code.
 
 ## Purpose
 
@@ -158,6 +158,8 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| [#33](https://github.com/ehoeve786/canlens/pull/33) `0d44a97` | A live stream starts its recording at its first car frame (`LiveState.autoRecord`, on by default; *Record when a stream starts* in the live source sheet). A stream with no frames makes no file. The Record chip still starts and stops a recording by hand. |
+| [#32](https://github.com/ehoeve786/canlens/pull/32) `b636376` | Share button on the Message tab: the message as text (bus, id, name, rate, the frame at the cursor, signals as DBC lines), built by `MessageShare` in `:core`. |
 | [#31](https://github.com/ehoeve786/canlens/pull/31) | `/layout` `signed=-` is signed and `signed=+` is unsigned, matching a DBC (`@1-` / `@1+`). `1`, `true`, `yes` and `signed` stay signed; `0`, `false`, `no` and `unsigned` stay unsigned. |
 | [#30](https://github.com/ehoeve786/canlens/pull/30) `ba60850` | Local API `/layout` updates one loaded signal’s start bit, length, byte order, sign, factor and offset (`DbcState.saveSignal`, so the running DBC changes, with the usual file and history write). Omitted fields stay. Invalid layouts return a JSON error. `/signals` includes the layout (`key=` reads one). |
 | [#28](https://github.com/ehoeve786/canlens/pull/28) `b6b5660` | Recordings roll to a new file in the same folder at 25 MiB compressed. A batch is not split. |
