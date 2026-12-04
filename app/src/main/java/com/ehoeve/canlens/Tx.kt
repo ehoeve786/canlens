@@ -95,12 +95,12 @@ class TxState(context: Context, private val store: FrameStore, private val scope
     }
 
     private fun closeWhileAway() {
-        if (away && running == null && ble.isOpen) { reopen = true; dropBle() }
+        if (away && running == null && ble.isOpen) { reopen = true; dropBle(AWAY) }
     }
 
     fun close() { stop(); dropBle() }
 
-    private fun dropBle() { bleClock?.cancel(); bleClock = null; ble.close() }
+    private fun dropBle(why: String? = null) { bleClock?.cancel(); bleClock = null; ble.close(why) }
 
     /** The Bluetooth link's last steps, oldest first. */
     val bleSteps: LinkLog get() = ble.steps
@@ -213,6 +213,11 @@ class TxState(context: Context, private val store: FrameStore, private val scope
             note = "Bit $bit of ${base.size * 8} done"
         }
         sendGated(bus, message, base, "The frame as it was not sent back:")
+    }
+
+    private companion object {
+        /** What the Bluetooth state says once the link is closed for the app leaving the screen. */
+        const val AWAY = "Closed while CANLens is out of view; it reconnects when you return"
     }
 }
 
