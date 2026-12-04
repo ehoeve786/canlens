@@ -72,7 +72,8 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
     fun open() {
         close()
         refreshed = false
-        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val adapter = manager.adapter
         // the one connected to before, by its address (another paired device may also be called DashKit); else by name
         val known = preferences.getString(ADDRESS, null)
         val device = runCatching {
@@ -84,7 +85,9 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
             return
         }
         state("Connecting to the DashKit")
-        log("connectGatt to …${device.address.takeLast(5)} (LE, autoConnect off)")
+        // the link up before this client opens: another app (DashPilot) holds it, and the DashKit may not answer this one
+        val shared = runCatching { manager.getConnectionState(device, BluetoothProfile.GATT) == BluetoothProfile.STATE_CONNECTED }.getOrDefault(false)
+        log("connectGatt to …${device.address.takeLast(5)} (LE, autoConnect off), link already up: $shared")
         stage = "the link"
         val opened = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
         gatt = opened
@@ -92,7 +95,8 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
         // a step whose answer never comes would leave "Connecting" up for good: give up, say where, and close
         main.postAtTime({
             if (!connected && gatt === opened) {
-                state("The DashKit didn't finish connecting (no answer to ${stage}). Tap Connect to try again")
+                state(if (shared) "The DashKit didn't answer CANLens (no answer to $stage) while another app holds its Bluetooth link, likely DashPilot. Close DashPilot, then tap Connect"
+                      else "The DashKit didn't finish connecting (no answer to $stage). Tap Connect to try again")
                 close()
             }
         }, CONNECTING, android.os.SystemClock.uptimeMillis() + CONNECT_TIMEOUT_MS)
