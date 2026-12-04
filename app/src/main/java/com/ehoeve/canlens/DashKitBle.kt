@@ -256,12 +256,17 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
         if (seconds++ % PING_EVERY == 0) write(control, byteArrayOf(PING, 0), true)
     }
 
-    override fun close() {
-        if (gatt != null) log("closing the GATT client")
+    override fun close() = close(null)
+
+    /** Closes the GATT client; [why], when given and a client was open, replaces what [onState] last said ("Connected"). */
+    fun close(why: String?) {
+        val open = gatt != null
+        if (open) log("closing the GATT client" + (why?.let { ": $it" } ?: ""))
         main.removeCallbacksAndMessages(CONNECTING)
         lost()
         runCatching { gatt?.close() }
         gatt = null; transmit = null; control = null
+        if (open && why != null) main.post { onState(why) }
     }
 
     private companion object {
