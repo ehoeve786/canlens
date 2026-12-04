@@ -148,6 +148,8 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
                 // before a new message is made for this frame: a log cut off here leaves no message without frames
                 if (!dropOldest) { truncated = true; return false }
                 kept = kept.copyOfRange(1, kept.size)
+                // gaps before the oldest frame still held go with it: a live stream's list stays as long as what it holds
+                dropGapsBefore(kept.firstOrNull()?.time?.get(0) ?: time)
             }
             chunk = Chunk()
             held = Held(kept + chunk, held.messages)
@@ -240,6 +242,19 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             settle()
             return taken
         }
+    }
+
+    /** Gaps of [bus], start and end ticks in pairs. */
+    internal fun gaps(bus: Int): IntArray = gaps[bus] ?: IntArray(0)
+
+    /** Drops the gaps that ended before [first]. Pairs are in time order. */
+    private fun dropGapsBefore(first: Int) {
+        if (gaps.isEmpty()) return
+        gaps = gaps.mapValues { (_, all) ->
+            var g = 0
+            while (g < all.size && all[g + 1] < first) g += 2
+            if (g == 0) all else all.copyOfRange(g, all.size)
+        }.filterValues { it.isNotEmpty() }
     }
 
     /** First time still held (later than 0 once a live stream has dropped chunks). */
