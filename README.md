@@ -47,7 +47,7 @@ An Android app for reverse engineering CAN buses: reads logs and live streams, d
 
 For an assistant working in the phone's own Termux, CANLens can answer HTTP on the loopback address `[::1]:62403` (not reachable from the network). It is off until turned on in Settings (the gear at the top). Every request needs a token as `t=`:
 
-- the **read token**, in `Download/CANLens/api-token.txt` while the API is on, only looks: `/status`, `/messages?q=`, `/signals?q=` (or `key=`), `/values?keys=&from=&to=`, `/changed?from=&to=`, `/stats`, `/list?q=`;
+- the **read token**, in `Download/CANLens/api-token.txt` while the API is on, only looks: `/status`, `/messages?q=`, `/signals?q=` (or `key=`), `/values?keys=&from=&to=`, `/changed?from=&to=`, `/stats`, `/list?q=`, `/ble` (the DashKit Bluetooth link's last 50 steps with times, also under *Show the Bluetooth link log* in the Send sheet);
 - the **full token** may also change things: `/rename` and `/layout` (both write the DBC the app has loaded), `/name`, `/plot` and `/open` (loads a log under `Download/CANLens`). It works only while *Allow changes* is on in Settings, and only then is it in `Download/CANLens/api-token-write.txt`.
 
 ```

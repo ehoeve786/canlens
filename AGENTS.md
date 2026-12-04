@@ -19,7 +19,7 @@ Two Gradle modules, JDK 17:
 
 **Decode / naming:** *Decode everything* lays out messages with no DBC entry. *Name the events* and *Fill in the bits* call an ordered chain of AI providers (Settings › Naming). *Check the community DBCs* downloads Tesla community files and offers signals the user’s DBCs lack, if they fit the frames seen (`AutoDecode.fromCommunity`).
 
-**Local Termux API:** HTTP on loopback `[::1]:62403` only, **off until turned on** in Settings. Read token (`Download/CANLens/api-token.txt`): `/status`, `/messages`, `/signals`, `/values`, `/changed`, `/stats`, `/list`. `/signals` returns each signal’s start bit, length, byte order (`intel` little-endian or `motorola`), sign, factor and offset (`key=bus:id:signal` reads one). Full token (`api-token-write.txt`, only while *Allow changes* is on): also `/rename`, `/layout`, `/name`, `/plot`, `/open`. `/layout` changes one existing signal’s layout in the loaded DBC (start, length, order, signed, factor, offset; omitted fields stay; an invalid layout is a JSON error and is not written). It is persisted the same way as a rename (`DbcState.saveSignal`: the in-memory DBC, the private copy, the outside file, and `Download/CANLens/dbc/history/` on the first change of a run). Paths for `/open` stay under `Download/CANLens` (`ApiLogPath`). All-files access (`SDK_INT >= R`) is needed for logs Termux copied there; CANLens’s own recordings are visible through MediaStore on Android 10+.
+**Local Termux API:** HTTP on loopback `[::1]:62403` only, **off until turned on** in Settings. Read token (`Download/CANLens/api-token.txt`): `/status`, `/messages`, `/signals`, `/values`, `/changed`, `/stats`, `/list`, `/ble` (the DashKit Bluetooth link's last 50 steps: `{linked, state, steps: [{t, time, step}]}`). `/signals` returns each signal’s start bit, length, byte order (`intel` little-endian or `motorola`), sign, factor and offset (`key=bus:id:signal` reads one). Full token (`api-token-write.txt`, only while *Allow changes* is on): also `/rename`, `/layout`, `/name`, `/plot`, `/open`. `/layout` changes one existing signal’s layout in the loaded DBC (start, length, order, signed, factor, offset; omitted fields stay; an invalid layout is a JSON error and is not written). It is persisted the same way as a rename (`DbcState.saveSignal`: the in-memory DBC, the private copy, the outside file, and `Download/CANLens/dbc/history/` on the first change of a run). Paths for `/open` stay under `Download/CANLens` (`ApiLogPath`). All-files access (`SDK_INT >= R`) is needed for logs Termux copied there; CANLens’s own recordings are visible through MediaStore on Android 10+.
 
 ## Repository structure
 
@@ -61,7 +61,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │       │   ├── ApiAccess.kt           # read vs full local-API tokens
 │       │   ├── ApiLogPath.kt          # /open paths confined to Download/CANLens
 │       │   ├── SignalLayout.kt        # /layout: partial signal layout update and checks
-│       │   └── Json.kt                # small JSON reader/writer for :core (no org.json)
+│       │   ├── Json.kt                # small JSON reader/writer for :core (no org.json)
+│       │   └── LinkLog.kt             # last N timestamped link steps (BLE), thread-safe
 │       └── test/
 │           ├── kotlin/com/ehoeve/canlens/core/
 │           │   ├── CoreTest.kt
@@ -72,7 +73,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │           │   ├── ApiAccessTest.kt
 │           │   ├── ApiLogPathTest.kt
 │           │   ├── MessageShareTest.kt
-│           │   └── SignalLayoutTest.kt
+│           │   ├── SignalLayoutTest.kt
+│           │   └── LinkLogTest.kt
 │           └── resources/
 │               └── sample.rlog        # fixture for log tests
 │
@@ -143,11 +145,11 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `app/.../LocalApi.kt` | Loopback HTTP server on port 62403. `/layout` calls `DbcState.saveSignal` on the loaded DBC. |
 | `app/.../LiveState.kt` | Live stream + recording (writer thread, wake lock with timeout). |
 | `app/.../Tx.kt` | Transmit UI (USB or BLE). |
-| `app/.../DashKitBle.kt` | BLE GATT transmit client; per-step timeout; DashKit matched by address. `TxState` closes it while the app is out of view (`MainActivity.onStop`, unless a send is running) and reopens it on return; its 1 s clock runs only while a GATT client is open (`isOpen`). Connecting is given up after 15 s with the step that got no answer; service discovery goes ahead without an MTU answer after 3 s; no cache refresh on connect (only when the transmit service is missing). Link steps log under `CANLensBle` (`logcat -s CANLensBle`). |
+| `app/.../DashKitBle.kt` | BLE GATT transmit client; per-step timeout; DashKit matched by address. `TxState` closes it while the app is out of view (`MainActivity.onStop`, unless a send is running) and reopens it on return; its 1 s clock runs only while a GATT client is open (`isOpen`). Connecting is given up after 15 s with the step that got no answer; service discovery goes ahead without an MTU answer after 3 s; no cache refresh on connect (only when the transmit service is missing). Each link step goes to a 50-step `LinkLog` (Send sheet › *Show the Bluetooth link log*, local API `/ble`) and to logcat at WARN under `CANLensBle`: on the owner's Samsung (Android 17) no app's INFO lines reached logcat, only WARN. |
 | `app/.../Sources.kt` | USB DashKit I/O, log open, All-files vs MediaStore. |
 | `app/.../SecretStore.kt` | API keys encrypted with Android Keystore; left out of backup/transfer. |
 | `app/.../DbcState.kt` | Loaded DBC files, undo, export. |
-| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`, `MessageShareTest`. |
+| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`, `MessageShareTest`, `LinkLogTest`. |
 | `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; on `main`, publish `canlens.apk` to the `latest` release (`versionCode` = run number). |
 
 Community DBC URLs (in `SignalState.COMMUNITY`): opendbc `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, joshwardell `Model3CAN.dbc`.
@@ -158,7 +160,8 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
-| [#36](https://github.com/ehoeve786/canlens/pull/36) | Bluetooth connect that hung on "Connecting to the DashKit" (phone test of build 283, link shared with DashPilot and the car's apps): no cache refresh on every connect, discovery without an MTU answer after 3 s, a 15 s connect timeout that says which step got no answer (and, when the link was already up, that another app such as DashPilot holds it: on the phone, connecting worked only once DashPilot's GATT client was gone), failed discovery reported with its status, and `CANLensBle` logcat lines for every link step. Cause on the phone not yet confirmed. |
+| #37 | Bluetooth link steps readable without logcat (build 288 test: no `CANLensBle` lines, and no INFO lines from any app on the phone): steps logged at WARN, and the last 50 kept in `LinkLog` (`:core`, tested), shown in the Send sheet and returned by `/ble` (read token). |
+| [#36](https://github.com/ehoeve786/canlens/pull/36) `8ce4333` | Bluetooth connect that hung on "Connecting to the DashKit" (phone test of build 283, link shared with DashPilot and the car's apps): no cache refresh on every connect, discovery without an MTU answer after 3 s, a 15 s connect timeout that says which step got no answer (and, when the link was already up, that another app such as DashPilot holds it: on the phone, connecting worked only once DashPilot's GATT client was gone), failed discovery reported with its status, and `CANLensBle` logcat lines for every link step. Cause on the phone not yet confirmed. |
 | [#35](https://github.com/ehoeve786/canlens/pull/35) | Battery drain with the app closed: the DashKit Bluetooth link stayed open in the background (status read every second, keepalive ping) and its 1 s loop kept running after the link ended, for as long as the process lived. The link now closes when the app leaves the screen (unless a send is running) and reopens on return; the loop stops when the link ends. Also: a live store drops the gaps of the chunks it drops (`FrameStore.dropGapsBefore`, tested in `StoreTest`), and the session writer's thread ends when the model is cleared (`SessionState.close`). |
 | [#33](https://github.com/ehoeve786/canlens/pull/33) `0d44a97` | A live stream starts its recording at its first car frame (`LiveState.autoRecord`, on by default; *Record when a stream starts* in the live source sheet). A stream with no frames makes no file. The Record chip still starts and stops a recording by hand. |
 | [#32](https://github.com/ehoeve786/canlens/pull/32) `b636376` | Share button on the Message tab: the message as text (bus, id, name, rate, the frame at the cursor, signals as DBC lines), built by `MessageShare` in `:core`. |

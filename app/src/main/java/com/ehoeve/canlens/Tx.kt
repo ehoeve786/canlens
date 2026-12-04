@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ehoeve.canlens.core.DashKitLine
 import com.ehoeve.canlens.core.FrameStore
+import com.ehoeve.canlens.core.LinkLog
 import com.ehoeve.canlens.core.TxGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +101,9 @@ class TxState(context: Context, private val store: FrameStore, private val scope
     fun close() { stop(); dropBle() }
 
     private fun dropBle() { bleClock?.cancel(); bleClock = null; ble.close() }
+
+    /** The Bluetooth link's last steps, oldest first. */
+    val bleSteps: LinkLog get() = ble.steps
 
     /** The GATT status of the last write the DashKit refused over Bluetooth, 0 if none. */
     val bleRefusal: Int get() = ble.lastRefusal
@@ -223,6 +227,7 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
     var confirming by remember { mutableStateOf<String?>(null) }
     /** Send once's frame and why it needs a second yes, while that is asked. */
     var sending by remember { mutableStateOf<Pair<ByteArray, String>?>(null) }
+    var linkLog by remember { mutableStateOf(false) }
     // the DashKit reports once a second: look again as often
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) tx.connectBle() }
     val tick by produceState(0) { while (true) { delay(500); value++ } }
@@ -253,6 +258,11 @@ fun TxSheet(model: AppModel, message: FrameStore.Message, frame: ByteArray?, onC
                     "\nSent ${status.sent} · refused ${status.refused} · no safe moment ${status.expired}" + status.buses.withIndex().joinToString("") { (index, health) ->
                     if (health == null) "\nBus $index: no report yet" else "\nBus $index errors: transmit ${health.transmitErrors}, receive ${health.receiveErrors}" + if (health.inTrouble) " · IN TROUBLE" else ""
                 })
+            }
+            val steps = tx.bleSteps
+            if (steps.added > 0 && tick >= 0) {
+                TextButton(onClick = { linkLog = !linkLog }) { Text((if (linkLog) "Hide" else "Show") + " the Bluetooth link log (${steps.steps().size})") }
+                if (linkLog) Text(steps.lines().joinToString("\n"), style = MaterialTheme.typography.bodySmall, fontFamily = MONO)
             }
             if (tx.note.isNotEmpty()) Text(tx.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

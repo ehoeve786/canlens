@@ -11,6 +11,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import com.ehoeve.canlens.core.ApiAccess
 import com.ehoeve.canlens.core.ApiLogPath
+import com.ehoeve.canlens.core.LinkLog
 import com.ehoeve.canlens.core.Signal
 import com.ehoeve.canlens.core.SignalLayout
 import kotlinx.coroutines.CompletableDeferred
@@ -50,6 +51,8 @@ import kotlin.concurrent.thread
  * - /changed?from=&to=: the rarely-changing named signals that changed in that stretch, rarest first
  * - /stats: the comma's and the DashKit's stats and latest log lines, when streaming from them
  * - /list?q=: log files under Download/CANLens the app can see (MediaStore; also the folder tree when All files access is on)
+ * - /ble: the DashKit Bluetooth link's last 50 steps, oldest first ({t: epoch ms, time: HH:mm:ss.SSS, step}),
+ *   whether a DashKit link is up (linked) and what the Send sheet last said about connecting (state)
  *
  * With the full token (`t=$(cat /sdcard/Download/CANLens/api-token-write.txt)`):
  * - /plot?list=: a plot list (`bus:id:signal`, `@seconds=note`), plotted and marked on the screen
@@ -289,8 +292,10 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
                     JSONObject().put("build", d.build).put("metrics", d.metrics?.let { JSONArray(it.toList()) } ?: JSONObject.NULL).put("log", JSONArray(d.log().takeLast(LOG_LINES)))
                 } ?: JSONObject.NULL)
             "/list" -> listLogs(query["q"].orEmpty())
+            "/ble" -> JSONObject().put("linked", model.tx.linked).put("state", model.tx.bleState)
+                .put("steps", JSONArray(model.tx.bleSteps.steps().map { JSONObject().put("t", it.millis).put("time", LinkLog.clock(it.millis)).put("step", it.text) }))
             "/open" -> openLogs(query["paths"] ?: query["path"] ?: throw IOException("path= or paths= under Download/CANLens wanted"))
-            else -> throw IOException("unknown path $path: /status /messages /signals /values /changed /list /plot /stats /name /rename /layout /open")
+            else -> throw IOException("unknown path $path: /status /messages /signals /values /changed /list /plot /stats /ble /name /rename /layout /open")
         }.toString()
     }
 
