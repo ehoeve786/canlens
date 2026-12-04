@@ -15,6 +15,7 @@ import android.os.Looper
 import android.util.Log
 import com.ehoeve.canlens.core.DashKitLine
 import com.ehoeve.canlens.core.DashKitStatus
+import com.ehoeve.canlens.core.LinkLog
 import java.io.Closeable
 import java.util.UUID
 
@@ -61,8 +62,10 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
     private val preferences = context.getSharedPreferences("canlens", Context.MODE_PRIVATE)
 
     private fun state(text: String) { log(text); main.post { onState(text) } }
-    /** Every step of the link in logcat under [TAG], for a phone test: `logcat -s CANLensBle`. */
-    private fun log(text: String) { Log.i(TAG, text) }
+    /** The last link steps, for the Send sheet and the local API's /ble: logcat may not show an app's lines. */
+    val steps = LinkLog(STEPS)
+    /** Every step of the link: in [steps], and in logcat under [TAG] at WARN, which some phones still show for a release app. */
+    private fun log(text: String) { steps.add(text); Log.w(TAG, text) }
     /** The connecting step under way, for the message when connecting stalls. */
     @Volatile private var stage = ""
     private var seconds = 0
@@ -283,6 +286,7 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
         /** The token of connecting's own timeouts on [main]. */
         val CONNECTING = Any()
         const val TAG = "CANLensBle"
+        const val STEPS = 50
         /** Preference: the address of the DashKit connected to last. */
         const val ADDRESS = "dashKitBle"
     }
