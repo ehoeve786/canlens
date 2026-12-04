@@ -979,7 +979,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun clearCompare() { other = null; mine = null; otherName = "" }
 
-    override fun onCleared() { tx.close(); guided.close(); live.stop(); api.stop() }
+    override fun onCleared() { tx.close(); guided.close(); live.stop(); api.stop(); session.close() }
 
     init {
         session.restore()

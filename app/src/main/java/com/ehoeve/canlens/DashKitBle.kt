@@ -40,6 +40,8 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
     override val status = DashKitStatus()
     @Volatile override var armed = false
     @Volatile var connected = false; private set
+    /** Connecting or connected: a GATT client is open. */
+    val isOpen: Boolean get() = gatt != null
     /** The last status read as it came, and the last write the DashKit refused (GATT status), for troubleshooting. */
     @Volatile var lastRead: String? = null; private set
     @Volatile var lastRefusal = 0; private set

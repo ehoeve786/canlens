@@ -37,6 +37,20 @@ class StoreTest {
         assertEquals(-60, log.chunks[0].time[1])
     }
 
+    @Test fun aLiveStoreDropsTheGapsOfTheChunksItDrops() {
+        val live = FrameStore(maxChunks = 2).apply { dropOldest = true }
+        val data = ByteArray(8)
+        live.frame(0, 0, 0x100, data, 0, 8)
+        live.frame(3_000_000, 0, 0x100, data, 0, 8)
+        assertArrayEquals(intArrayOf(0, 30_000), live.gaps(0))
+        // fill both chunks, then one frame more: the first chunk, and the gap in it, go
+        var t = 3_000_000L
+        while (live.chunks.size < 2 || live.chunks[1].size < FrameStore.CAPACITY) { t += 100; live.frame(t, 0, 0x100, data, 0, 8) }
+        assertEquals(2, live.gaps(0).size)
+        live.frame(t + 100, 0, 0x100, data, 0, 8)
+        assertEquals(0, live.gaps(0).size)
+    }
+
     @Test fun timesOutsideTheStoresRangeTruncateIt() {
         val store = FrameStore()
         assertTrue(store.frame(0, 0, 1, bytes("00"), 0, 1))

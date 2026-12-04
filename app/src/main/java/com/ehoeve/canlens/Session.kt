@@ -60,6 +60,9 @@ class SessionState(private val model: AppModel, private val context: Context, pr
     /** Writes the sessions' files, one thing after the other, off the main thread (a save is flushed to the disk). */
     private val writer = Executors.newSingleThreadExecutor { Thread(it, "session-writer") }
 
+    /** The model is gone: the writes still queued finish, then the writer's thread ends instead of idling for good. */
+    fun close() = writer.shutdown()
+
     /** Waits for the writes still queued, before a session's file is read. */
     private fun settled() { runCatching { writer.submit {}.get() } }
 
@@ -102,9 +105,12 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         val text = json.toString()
         val target = file(current)
         val sessions = names.toList()
-        writer.execute {
-            runCatching { target.writeWhole(text) }
-            runCatching { releaseUnused(sessions) }
+        // refused once [close]d: the model is gone
+        runCatching {
+            writer.execute {
+                runCatching { target.writeWhole(text) }
+                runCatching { releaseUnused(sessions) }
+            }
         }
     }
 
@@ -151,7 +157,7 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         if (model.busy) return
         // after a save of it still queued, which would make it again
         val gone = file(name)
-        writer.execute { gone.delete() }
+        runCatching { writer.execute { gone.delete() } }
         names.remove(name)
         if (name != current) return
         use(names.firstOrNull() ?: DEFAULT)
