@@ -71,9 +71,30 @@ class TxState(context: Context, private val store: FrameStore, private val scope
     /** Lines the current link couldn't hand to the DashKit. */
     val failedWrites: Long get() = link?.failedWrites ?: 0
 
+    /** The app is out of view; [reopen]: the Bluetooth link was closed for that and opens again on return. */
+    private var away = false
+    private var reopen = false
+
     fun connectBle() {
         ble.open()
-        if (bleClock == null) bleClock = scope.launch { while (isActive) { delay(1000); ble.everySecond() } }
+        bleClock?.cancel()
+        // only while a link is open or opening: one that ended leaves nothing waking the phone every second
+        bleClock = scope.launch { while (isActive && ble.isOpen) { delay(1000); ble.everySecond() } }
+    }
+
+    /**
+     * The app left the screen ([gone]) or came back. Out of view the Bluetooth link closes, unless something is being
+     * sent over it (then it closes when that ends): a link left open keeps the radio and a once-a-second read going.
+     * It opens again on return; arming does not carry over.
+     */
+    fun away(gone: Boolean) {
+        away = gone
+        if (gone) closeWhileAway()
+        else if (reopen) { reopen = false; runCatching { connectBle() } }
+    }
+
+    private fun closeWhileAway() {
+        if (away && running == null && ble.isOpen) { reopen = true; dropBle() }
     }
 
     fun close() { stop(); dropBle() }
@@ -131,6 +152,7 @@ class TxState(context: Context, private val store: FrameStore, private val scope
         job = scope.launch {
             steps()
             running = null
+            closeWhileAway()
         }
     }
 
