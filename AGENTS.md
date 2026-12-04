@@ -143,7 +143,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `app/.../LocalApi.kt` | Loopback HTTP server on port 62403. `/layout` calls `DbcState.saveSignal` on the loaded DBC. |
 | `app/.../LiveState.kt` | Live stream + recording (writer thread, wake lock with timeout). |
 | `app/.../Tx.kt` | Transmit UI (USB or BLE). |
-| `app/.../DashKitBle.kt` | BLE GATT transmit client; per-step timeout; DashKit matched by address. `TxState` closes it while the app is out of view (`MainActivity.onStop`, unless a send is running) and reopens it on return; its 1 s clock runs only while a GATT client is open (`isOpen`). |
+| `app/.../DashKitBle.kt` | BLE GATT transmit client; per-step timeout; DashKit matched by address. `TxState` closes it while the app is out of view (`MainActivity.onStop`, unless a send is running) and reopens it on return; its 1 s clock runs only while a GATT client is open (`isOpen`). Connecting is given up after 15 s with the step that got no answer; service discovery goes ahead without an MTU answer after 3 s; no cache refresh on connect (only when the transmit service is missing). Link steps log under `CANLensBle` (`logcat -s CANLensBle`). |
 | `app/.../Sources.kt` | USB DashKit I/O, log open, All-files vs MediaStore. |
 | `app/.../SecretStore.kt` | API keys encrypted with Android Keystore; left out of backup/transfer. |
 | `app/.../DbcState.kt` | Loaded DBC files, undo, export. |
@@ -158,6 +158,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| (unmerged) | Bluetooth connect that hung on "Connecting to the DashKit" (phone test of build 283, link shared with DashPilot and the car's apps): no cache refresh on every connect, discovery without an MTU answer after 3 s, a 15 s connect timeout that says which step got no answer, failed discovery reported with its status, and `CANLensBle` logcat lines for every link step. Cause on the phone not yet confirmed. |
 | [#35](https://github.com/ehoeve786/canlens/pull/35) | Battery drain with the app closed: the DashKit Bluetooth link stayed open in the background (status read every second, keepalive ping) and its 1 s loop kept running after the link ended, for as long as the process lived. The link now closes when the app leaves the screen (unless a send is running) and reopens on return; the loop stops when the link ends. Also: a live store drops the gaps of the chunks it drops (`FrameStore.dropGapsBefore`, tested in `StoreTest`), and the session writer's thread ends when the model is cleared (`SessionState.close`). |
 | [#33](https://github.com/ehoeve786/canlens/pull/33) `0d44a97` | A live stream starts its recording at its first car frame (`LiveState.autoRecord`, on by default; *Record when a stream starts* in the live source sheet). A stream with no frames makes no file. The Record chip still starts and stops a recording by hand. |
 | [#32](https://github.com/ehoeve786/canlens/pull/32) `b636376` | Share button on the Message tab: the message as text (bus, id, name, rate, the frame at the cursor, signals as DBC lines), built by `MessageShare` in `:core`. |

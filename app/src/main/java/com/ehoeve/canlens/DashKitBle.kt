@@ -12,6 +12,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.ehoeve.canlens.core.DashKitLine
 import com.ehoeve.canlens.core.DashKitStatus
 import java.io.Closeable
@@ -59,7 +60,11 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
     private val main = Handler(Looper.getMainLooper())
     private val preferences = context.getSharedPreferences("canlens", Context.MODE_PRIVATE)
 
-    private fun state(text: String) { main.post { onState(text) } }
+    private fun state(text: String) { log(text); main.post { onState(text) } }
+    /** Every step of the link in logcat under [TAG], for a phone test: `logcat -s CANLensBle`. */
+    private fun log(text: String) { Log.i(TAG, text) }
+    /** The connecting step under way, for the message when connecting stalls. */
+    @Volatile private var stage = ""
     private var seconds = 0
     private var refreshed = false
 
@@ -79,35 +84,66 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
             return
         }
         state("Connecting to the DashKit")
-        gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+        log("connectGatt to …${device.address.takeLast(5)} (LE, autoConnect off)")
+        stage = "the link"
+        val opened = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+        gatt = opened
+        if (opened == null) { state("Android refused to open a Bluetooth client"); return }
+        // a step whose answer never comes would leave "Connecting" up for good: give up, say where, and close
+        main.postAtTime({
+            if (!connected && gatt === opened) {
+                state("The DashKit didn't finish connecting (no answer to ${stage}). Tap Connect to try again")
+                close()
+            }
+        }, CONNECTING, android.os.SystemClock.uptimeMillis() + CONNECT_TIMEOUT_MS)
+    }
+
+    /** Finds the services, once per connect: after the MTU answer, or without it when it doesn't come. */
+    private fun discover(g: BluetoothGatt, why: String) {
+        if (stage != "the MTU request" || gatt !== g) return
+        stage = "service discovery"
+        log("discovering services ($why)")
+        if (!g.discoverServices()) state("Service discovery couldn't start")
     }
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, state: Int, newState: Int) {
-            // a bigger MTU first: the status read (transmit counts, bus errors, Wi-Fi) is longer than the default 20 bytes
-            // Android keeps a paired device's services from before a firmware update: forget them on every connect
+            log("connection state $newState (status $state)")
+            // a bigger MTU first: the status read (transmit counts, bus errors, Wi-Fi) is longer than the default 20 bytes.
+            // No cache refresh here: the link is shared with DashPilot and the car's apps, and a refresh then can leave
+            // the MTU or discovery unanswered. A stale cache is refreshed in onServicesDiscovered, once, if needed.
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                runCatching { g.javaClass.getMethod("refresh").invoke(g) }
-                if (!g.requestMtu(185)) g.discoverServices()
+                stage = "the MTU request"
+                if (!g.requestMtu(185)) discover(g, "the MTU request couldn't start")
+                // another client on this link may have set the MTU already: some stacks then never answer
+                else main.postAtTime({ discover(g, "no MTU answer in ${MTU_WAIT_MS / 1000} s") }, CONNECTING, android.os.SystemClock.uptimeMillis() + MTU_WAIT_MS)
             }
             else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 lost()
                 // a GATT client left open keeps one of Android's few slots, and reconnects on its own
                 runCatching { g.close() }
-                if (gatt === g) { gatt = null; transmit = null; control = null }
-                state("The DashKit's Bluetooth link ended")
+                if (gatt === g) { gatt = null; transmit = null; control = null; main.removeCallbacksAndMessages(CONNECTING) }
+                state(if (state == BluetoothGatt.GATT_SUCCESS) "The DashKit's Bluetooth link ended" else "The DashKit's Bluetooth link ended (status $state)")
             }
         }
 
-        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, state: Int) { g.discoverServices() }
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, state: Int) {
+            log("MTU $mtu (status $state)")
+            discover(g, "MTU answered")
+        }
 
         override fun onServicesDiscovered(g: BluetoothGatt, state: Int) {
             transmit = g.getService(TX_SERVICE)?.getCharacteristic(TX_LINES)
             control = g.getService(CAN_SERVICE)?.getCharacteristic(CONTROL)
+            log("services discovered (status $state): transmit ${transmit != null}, control ${control != null}")
             // Android remembers a paired device's services: after a firmware update, have it look again, once
-            if (transmit == null && !refreshed) { refreshed = true; runCatching { g.javaClass.getMethod("refresh").invoke(g) }; g.discoverServices(); return }
-            if (transmit == null) { state("This DashKit's firmware has no transmit service (it needs the canpilot-link build)"); close(); return }
+            if (transmit == null && !refreshed) { refreshed = true; log("refreshing the service cache"); runCatching { g.javaClass.getMethod("refresh").invoke(g) }; g.discoverServices(); return }
+            if (transmit == null) {
+                state(if (state != BluetoothGatt.GATT_SUCCESS) "Finding the DashKit's services failed (status $state)" else "This DashKit's firmware has no transmit service (it needs the canpilot-link build)")
+                close(); return
+            }
             connected = true
+            main.removeCallbacksAndMessages(CONNECTING)
             // the DashKit from now on, whatever else is paired under its name
             preferences.edit { putString(ADDRESS, g.device.address) }
             state("Connected over Bluetooth")
@@ -214,6 +250,8 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
     }
 
     override fun close() {
+        if (gatt != null) log("closing the GATT client")
+        main.removeCallbacksAndMessages(CONNECTING)
         lost()
         runCatching { gatt?.close() }
         gatt = null; transmit = null; control = null
@@ -234,6 +272,13 @@ class DashKitBle(private val context: Context, private val onState: (String) -> 
         const val STEP_TIMEOUT_MS = 2000L
         /** The token of the steps' timeouts on [main]. */
         val TIMEOUT = Any()
+        /** How long connecting may take, all steps together, before it is given up. */
+        const val CONNECT_TIMEOUT_MS = 15_000L
+        /** How long to wait for the MTU answer before finding the services without it. */
+        const val MTU_WAIT_MS = 3_000L
+        /** The token of connecting's own timeouts on [main]. */
+        val CONNECTING = Any()
+        const val TAG = "CANLensBle"
         /** Preference: the address of the DashKit connected to last. */
         const val ADDRESS = "dashKitBle"
     }
