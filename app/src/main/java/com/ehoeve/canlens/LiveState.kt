@@ -13,6 +13,7 @@ import com.ehoeve.canlens.core.DashKitStatus
 import com.ehoeve.canlens.core.CommaStream
 import com.ehoeve.canlens.core.FrameSink
 import com.ehoeve.canlens.core.FrameStore
+import com.ehoeve.canlens.core.Reconnect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,9 +80,12 @@ class LiveState(
 
     private var job: Job? = null
     private var connection: Closeable? = null
+    /** The phone's sensors, running only while the car's frames come; [sensorWrite] is where they write, null when off. Under the store's lock. */
     private var sensors: PhoneSensors? = null
-    /** When the stream's latest frame came in (System.nanoTime), under the store's lock. */
+    private var sensorWrite: ((Int, ByteArray, Long) -> Unit)? = null
+    /** When the stream's latest frame came in (System.nanoTime), and the frames it got, under the store's lock. */
     private var streamNanos = 0L
+    private var streamFrames = 0L
     /** Whether a frame came in during the last half second: a stream that stalled says nothing about the car now. */
     val flowing: Boolean get() = synchronized(store) { System.nanoTime() - streamNanos < 500_000_000L }
     @Volatile private var recorder: Recorder? = null
@@ -102,8 +106,12 @@ class LiveState(
         val port = where.substringAfter(':', "").trim().toIntOrNull() ?: CommaStream.cerealPort("can")
         // the typed address, then wherever it was found since: a reconnect tries that first
         val known = listOf(where.substringBefore(':').trim()).filter { it.isNotEmpty() }.toMutableList()
+        // the network sweep for it, at most once a minute: each is 64 threads knocking on every neighbour
+        var sweptNanos = 0L
+        var swept = false
         start(LiveSource.COMMA, "comma") { sink, mine ->
-            val host = findComma(known, port)
+            val sweep = !swept || Reconnect.maySweep((System.nanoTime() - sweptNanos) / 1_000_000)
+            val host = findComma(known, port, sweep) { swept = true; sweptNanos = System.nanoTime() }
             // the DashKit's chassis bus, from dashkitd on the comma, as bus 3; a comma without it just has no bus 3.
             // It is connected again while the comma's stream runs: it ends after a quiet spell, and the car's bus may sleep.
             val done = AtomicBoolean()
@@ -144,11 +152,16 @@ class LiveState(
         }
     }
 
-    /** [known]: addresses to try first, most recent first; only the stream's reconnect loop uses it, one call at a time. */
-    private fun findComma(known: MutableList<String>, port: Int): String {
+    /**
+     * [known]: addresses to try first, most recent first; only the stream's reconnect loop uses it, one call at a time.
+     * The Wi-Fi and hotspot are swept only when [sweep]; [swept] is called when one starts.
+     */
+    private fun findComma(known: MutableList<String>, port: Int, sweep: Boolean, swept: () -> Unit): String {
         val resolved = known.map { runCatching { InetAddress.getByName(it) }.getOrNull() }
-        val found = CommaFinder.locate(resolved.filterNotNull(), CommaFinder::neighbours, port, { scope.launch { report("Looking for the comma on this phone's Wi-Fi and hotspot") } })
-            ?.hostAddress ?: throw IOException("no comma found on this phone's Wi-Fi or hotspot (is its bridge running?)")
+        val located = if (sweep) CommaFinder.locate(resolved.filterNotNull(), CommaFinder::neighbours, port, { swept(); scope.launch { report("Looking for the comma on this phone's Wi-Fi and hotspot") } })
+            else CommaFinder.locate(resolved.filterNotNull(), { emptyList() }, port)
+        val found = located?.hostAddress
+            ?: throw IOException(if (sweep) "no comma found on this phone's Wi-Fi or hotspot (is its bridge running?)" else "no comma at its last address (the Wi-Fi is searched again within a minute)")
         // still where it was tried first (a typed name too): nothing to save
         if (resolved.firstOrNull()?.hostAddress == found) return found
         known.remove(found); known.add(0, found)
@@ -234,6 +247,9 @@ class LiveState(
                     if (++recordedFrames >= store.maxChunks * 3L * FrameStore.CAPACITY / 4) { r.rollOver(); recordedFrames = 0 }
                 }
                 streamNanos = System.nanoTime()
+                streamFrames++
+                // the phone's sensors from the first car frame on, again after they rested (no frames for a while)
+                if (sensors == null) sensorWrite?.let { write -> sensors = PhoneSensors(context, write).also { it.start() } }
                 // the time of day of the stream's clock: the least delayed arrival sets it
                 val wall = System.currentTimeMillis() * 1000 - time
                 if (wall < store.wallOffsetMicros) store.wallOffsetMicros = wall
@@ -244,8 +260,9 @@ class LiveState(
                 store.frame(time, bus, id, data, offset, length)
             }
         }
-        // only while the stream flows: with no car frames they would only pile up (the comma off the hotspot)
-        if (phoneSensors) sensors = PhoneSensors(context) { id, data, wallMicros ->
+        // started by the first car frame and rested when they stop (the comma off the hotspot, the car asleep): GPS at
+        // 10 Hz for a stream that gets nothing is a battery's worst case, and the readings would only pile up
+        val write: ((Int, ByteArray, Long) -> Unit)? = if (!phoneSensors) null else fun(id: Int, data: ByteArray, wallMicros: Long) {
             synchronized(store) {
                 if (mine == generation && store.wallOffsetMicros != Long.MAX_VALUE && System.nanoTime() - streamNanos < 1_000_000_000L) {
                     recorder?.write(PhoneSensors.PHONE_BUS, id, data, 0, data.size)
@@ -253,21 +270,30 @@ class LiveState(
                     if (pending.size > MAX_PENDING) pending.removeFirst()
                 }
             }
-        }.also { it.start() }
+        }
+        synchronized(store) { sensorWrite = write }
         job = scope.launch {
             launch(Dispatchers.IO) {
+                // a stream that keeps failing tries again later each time, up to a minute apart
+                var failures = 0
                 while (isActive) {
+                    val before = synchronized(store) { streamFrames }
                     val problem = try { connect(sink, mine); "stream ended" } catch (e: AccessRefused) {
                         // asking again every 2 s would pester the user: a refusal ends the stream
                         withContext(Dispatchers.Main) { if (isActive) { stop(); report("$name: ${e.message}. Stopped") } }
                         break
                     } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
                     if (!isActive) break
-                    withContext(Dispatchers.Main) { report("$name: $problem. Retrying") }
-                    delay(2000)
+                    failures = if (synchronized(store) { streamFrames } != before) 1 else failures + 1
+                    val wait = Reconnect.delayMs(failures)
+                    withContext(Dispatchers.Main) { report("$name: $problem. Retrying in ${wait / 1000} s") }
+                    delay(wait)
                 }
             }
             var seen = 0L
+            // the stream's start, then its latest frame: with none for long, it ends, and the phone may sleep again
+            var heard = System.nanoTime()
+            var frames = 0L
             while (isActive) {
                 delay(250)
                 val count = store.frameCount
@@ -276,6 +302,19 @@ class LiveState(
                     seen = count
                     onFrames()
                 }
+                val (got, resting) = synchronized(store) {
+                    val idle = sensors?.takeIf { Reconnect.sensorsIdle((System.nanoTime() - streamNanos) / 1_000_000) }
+                    if (idle != null) sensors = null
+                    streamFrames to idle
+                }
+                // stopped outside the lock: a reading on its way waits on that lock
+                resting?.stop()
+                if (got != frames) { frames = got; heard = System.nanoTime() }
+                if (Reconnect.giveUp((System.nanoTime() - heard) / 1_000_000)) {
+                    stop()
+                    report("$name: no frames for ${Reconnect.GIVE_UP_MS / 60_000} minutes. Stopped, so the phone can sleep")
+                    break
+                }
             }
         }
     }
@@ -283,7 +322,8 @@ class LiveState(
     fun stop() {
         val old = synchronized(this) { generation++; connection.also { connection = null } }
         job?.cancel(); job = null
-        sensors?.stop(); sensors = null
+        // under the store's lock, after the generation moved on: a frame still in the sink can't start them again
+        synchronized(store) { sensorWrite = null; sensors.also { sensors = null } }?.stop()
         runCatching { old?.close() }; dashKit = null
         setRecording(false)
         if (source != LiveSource.NONE) {

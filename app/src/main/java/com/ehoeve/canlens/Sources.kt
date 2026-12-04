@@ -152,8 +152,10 @@ class Recorder(
     private inline fun add(line: (StringBuilder) -> Unit) {
         synchronized(lock) {
             if (closed || failed) return
+            val idle = pending.isEmpty()
             line(pending)
-            if (pending.length >= BUFFER_CHARS) lock.notify()
+            // the writer sleeps while there is nothing to write: the first line wakes it, a full buffer hurries it
+            if (idle || pending.length >= BUFFER_CHARS) lock.notify()
         }
     }
 
@@ -177,6 +179,8 @@ class Recorder(
                 val roll: Int
                 val done: Boolean
                 synchronized(lock) {
+                    if (!closed && rollAt < 0 && pending.isEmpty()) lock.wait()
+                    // then a moment more, so lines go to the file in batches
                     if (!closed && rollAt < 0 && pending.length < BUFFER_CHARS) lock.wait(FLUSH_MS)
                     text = pending
                     pending = spare.also { it.setLength(0) }
