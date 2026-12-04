@@ -62,7 +62,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │       │   ├── ApiLogPath.kt          # /open paths confined to Download/CANLens
 │       │   ├── SignalLayout.kt        # /layout: partial signal layout update and checks
 │       │   ├── Json.kt                # small JSON reader/writer for :core (no org.json)
-│       │   └── LinkLog.kt             # last N timestamped link steps (BLE), thread-safe
+│       │   ├── LinkLog.kt             # last N timestamped link steps (BLE), thread-safe
+│       │   └── Reconnect.kt           # live retry backoff, sweep limit, no-frames stop, sensor rest
 │       └── test/
 │           ├── kotlin/com/ehoeve/canlens/core/
 │           │   ├── CoreTest.kt
@@ -74,7 +75,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │           │   ├── ApiLogPathTest.kt
 │           │   ├── MessageShareTest.kt
 │           │   ├── SignalLayoutTest.kt
-│           │   └── LinkLogTest.kt
+│           │   ├── LinkLogTest.kt
+│           │   └── ReconnectTest.kt
 │           └── resources/
 │               └── sample.rlog        # fixture for log tests
 │
@@ -143,13 +145,13 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `app/.../SignalState.kt` | Decode list, community check, `nameField` / thin caps, rejected keys. |
 | `app/.../Settings.kt` | Naming chain, car string, local API, tokens. |
 | `app/.../LocalApi.kt` | Loopback HTTP server on port 62403. `/layout` calls `DbcState.saveSignal` on the loaded DBC. |
-| `app/.../LiveState.kt` | Live stream + recording (writer thread, wake lock with timeout). |
+| `app/.../LiveState.kt` | Live stream + recording (writer thread, wake lock with timeout). Retries back off 2/5/15/30/60 s (`Reconnect`), the comma sweep runs at most once a minute (the known address is tried every time), and a stream with no frame for 10 min stops itself (service and wake lock go). Phone sensors start at the first car frame and rest after 10 s without one. `LiveService` posts its notification at most every 10 s. The recorder thread sleeps while nothing is pending. |
 | `app/.../Tx.kt` | Transmit UI (USB or BLE). |
 | `app/.../DashKitBle.kt` | BLE GATT transmit client; per-step timeout; DashKit matched by address. `TxState` closes it while the app is out of view (`MainActivity.onStop`, unless a send is running) and reopens it on return, and the Bluetooth state (Send sheet, `/ble` `state`) then says it was closed for that; its 1 s clock runs only while a GATT client is open (`isOpen`). Connecting is given up after 15 s with the step that got no answer; service discovery goes ahead without an MTU answer after 3 s; no cache refresh on connect (only when the transmit service is missing). Each link step goes to a 50-step `LinkLog` (Send sheet › *Show the Bluetooth link log*, local API `/ble`) and to logcat at WARN under `CANLensBle`: on the owner's Samsung (Android 17) no app's INFO lines reached logcat, only WARN. |
 | `app/.../Sources.kt` | USB DashKit I/O, log open, All-files vs MediaStore. |
 | `app/.../SecretStore.kt` | API keys encrypted with Android Keystore; left out of backup/transfer. |
 | `app/.../DbcState.kt` | Loaded DBC files, undo, export. |
-| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`, `MessageShareTest`, `LinkLogTest`. |
+| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`, `MessageShareTest`, `LinkLogTest`, `ReconnectTest`. |
 | `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; on `main`, publish `canlens.apk` to the `latest` release (`versionCode` = run number). |
 
 Community DBC URLs (in `SignalState.COMMUNITY`): opendbc `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, joshwardell `Model3CAN.dbc`.
@@ -160,7 +162,8 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
-| [#38](https://github.com/ehoeve786/canlens/pull/38) | After the Bluetooth link closes because the app left the screen, its state (Send sheet, `/ble` `state`) says so instead of still reading "Connected over Bluetooth" (build 293 phone test). `DashKitBle.close(why)`. |
+| [#39](https://github.com/ehoeve786/canlens/pull/39) | Battery review fixes: live retries back off to 60 s and the comma's network sweep runs at most once a minute; a stream with no frames for 10 min stops (it used to retry every 2 s with the wake lock held until Stop); phone sensors (GPS at 10 Hz) only while car frames come; stream notification at most every 10 s; recorder thread idle without a timeout; `GuidedTest` binds text-to-speech only while a test runs (it was bound for the app's whole life). Rules in `Reconnect` (`:core`, tested). Not done: pausing *keep decoding* off screen. |
+| [#38](https://github.com/ehoeve786/canlens/pull/38) `47f0a3e` | After the Bluetooth link closes because the app left the screen, its state (Send sheet, `/ble` `state`) says so instead of still reading "Connected over Bluetooth" (build 293 phone test). `DashKitBle.close(why)`. |
 | [#37](https://github.com/ehoeve786/canlens/pull/37) `45f3792` | Bluetooth link steps readable without logcat (build 288 test: no `CANLensBle` lines, and no INFO lines from any app on the phone): steps logged at WARN, and the last 50 kept in `LinkLog` (`:core`, tested), shown in the Send sheet and returned by `/ble` (read token). |
 | [#36](https://github.com/ehoeve786/canlens/pull/36) `8ce4333` | Bluetooth connect that hung on "Connecting to the DashKit" (phone test of build 283, link shared with DashPilot and the car's apps): no cache refresh on every connect, discovery without an MTU answer after 3 s, a 15 s connect timeout that says which step got no answer (and, when the link was already up, that another app such as DashPilot holds it: on the phone, connecting worked only once DashPilot's GATT client was gone), failed discovery reported with its status, and `CANLensBle` logcat lines for every link step. Cause on the phone not yet confirmed. |
 | [#35](https://github.com/ehoeve786/canlens/pull/35) | Battery drain with the app closed: the DashKit Bluetooth link stayed open in the background (status read every second, keepalive ping) and its 1 s loop kept running after the link ended, for as long as the process lived. The link now closes when the app leaves the screen (unless a send is running) and reopens on return; the loop stops when the link ends. Also: a live store drops the gaps of the chunks it drops (`FrameStore.dropGapsBefore`, tested in `StoreTest`), and the session writer's thread ends when the model is cleared (`SessionState.close`). |

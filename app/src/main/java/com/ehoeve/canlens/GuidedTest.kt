@@ -6,6 +6,8 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,42 +23,61 @@ import kotlin.coroutines.resume
  * every repeat. A step is what to say and the marker note; notes end in a word Decode pairs up (on/off, open/closed).
  */
 class GuidedTest(context: Context, private val scope: CoroutineScope, private val mark: (String) -> Unit) {
+    private val app = context.applicationContext
     /** What it is doing, e.g. "Doors · 3/24", or null when no test runs. */
     var running by mutableStateOf<String?>(null); private set
     private var job: Job? = null
-    private var ready = false
     private var spoken = 0
-    private val speech = TextToSpeech(context) { ready = it == TextToSpeech.SUCCESS }
+    /** The speech engine while a test runs: bound only then, not for as long as the app lives. */
+    private var speech: TextToSpeech? = null
 
     /** [pause]: seconds between steps; a cable takes longer to plug in than a switch to flip. */
     fun start(name: String, steps: List<Pair<String, String>>, pause: Int = 4) {
         stop()
         val all = steps + steps
         job = scope.launch {
+            var engine: TextToSpeech? = null
             try {
-                say("$name test. Do each step when I say it.")
+                val opened = openSpeech().also { engine = it }
+                suspend fun speak(text: String) = say(opened, text)
+                speak("$name test. Do each step when I say it.")
                 delay(1500)
                 for ((index, step) in all.withIndex()) {
                     running = "$name · ${index + 1}/${all.size}"
-                    say(step.first)
+                    speak(step.first)
                     // the marker a moment after the prompt: Decode looks from 1 s before to 2 s after it
                     delay(1000)
                     mark(step.second)
                     delay(pause * 1000L)
                 }
-                say("Done. Stop the recording, then run Decode again.")
-            } finally { running = null }
+                speak("Done. Stop the recording, then run Decode again.")
+            } finally { running = null; release(engine) }
         }
     }
 
-    fun stop() { job?.cancel(); job = null; speech.stop() }
+    fun stop() { job?.cancel(); job = null; speech?.let(::release) }
 
-    /** For good, when the app goes: the speech engine is let go. */
-    fun close() { stop(); ready = false; speech.shutdown() }
+    /** For good, when the app goes. */
+    fun close() = stop()
+
+    /** A speech engine once it is ready, or null when it isn't in 5 s (the test then runs silently, markers and all). */
+    private suspend fun openSpeech(): TextToSpeech? {
+        val ready = CompletableDeferred<Boolean>()
+        val engine = TextToSpeech(app) { ready.complete(it == TextToSpeech.SUCCESS) }
+        speech = engine
+        val ok = try { withTimeoutOrNull(5_000) { ready.await() } == true } catch (e: CancellationException) { release(engine); throw e }
+        return if (ok) engine else { release(engine); null }
+    }
+
+    private fun release(engine: TextToSpeech?) {
+        engine ?: return
+        runCatching { engine.stop(); engine.shutdown() }
+        if (speech === engine) speech = null
+    }
 
     /** Speaks [text] and returns when it has been said (at once when speech isn't available, after 15 s at most). */
-    private suspend fun say(text: String) {
-        if (!ready) return
+    private suspend fun say(speech: TextToSpeech?, text: String) {
+        if (speech == null) return
         // an engine that drops the utterance without a word doesn't hold the test up
         withTimeoutOrNull(15_000) {
             suspendCancellableCoroutine<Unit> { done ->
