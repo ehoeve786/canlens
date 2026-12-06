@@ -254,9 +254,11 @@ fun StringBuilder.appendSeconds(timeMicros: Long): StringBuilder {
     // the sign, then both parts without it: -1.5 s is -1.500000, not -1.-500000
     if (timeMicros < 0) append('-')
     append(Math.abs(timeMicros / 1_000_000)).append('.')
-    val fraction = Math.abs(timeMicros % 1_000_000).toString()
-    repeat(6 - fraction.length) { append('0') }
-    return append(fraction)
+    // digit by digit: no string per frame of a recording
+    val fraction = Math.abs(timeMicros % 1_000_000).toInt()
+    var scale = 100_000
+    while (scale > 0) { append('0' + fraction / scale % 10); scale /= 10 }
+    return this
 }
 
 /** A note in a recording: a comment line that candump readers skip and [LogReader] reads back. */

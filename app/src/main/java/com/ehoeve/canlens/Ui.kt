@@ -62,8 +62,17 @@ private val CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss")
 fun FrameStore.clock(time: Int): String? = wallMicros(time)?.let { Instant.ofEpochMilli(it / 1000).atZone(ZoneId.systemDefault()).format(CLOCK) }
 
 fun ticks(seconds: Float): Int = (seconds * FrameStore.TICKS_PER_SECOND).let { if (it.isNaN()) 0 else it.roundToInt() }
-fun hexId(id: Int) = if (id in 0..0x7FF) "%03X".format(id) else "%08X".format(com.ehoeve.canlens.core.CanId.raw(id))
-fun hexBytes(data: ByteArray) = buildString(data.size * 3) { for (b in data) { append("%02X".format(b.toInt() and 0xFF)).append(' ') } }.trimEnd()
+private const val HEX_DIGITS = "0123456789ABCDEF"
+// without String.format: both run for every row of a list at every refresh of a stream
+fun hexId(id: Int): String {
+    val short = id in 0..0x7FF
+    val raw = if (short) id else com.ehoeve.canlens.core.CanId.raw(id)
+    val digits = if (short) 3 else 8
+    return String(CharArray(digits) { HEX_DIGITS[raw ushr 4 * (digits - 1 - it) and 15] })
+}
+fun hexBytes(data: ByteArray) = buildString(data.size * 3) {
+    for (i in data.indices) { if (i > 0) append(' '); val v = data[i].toInt() and 0xFF; append(HEX_DIGITS[v ushr 4]).append(HEX_DIGITS[v and 15]) }
+}
 
 fun format(signal: Signal, raw: Long): String {
     signal.valueNames[raw]?.let { return "$it ($raw)" }

@@ -397,6 +397,7 @@ class DashKitUsb(private val context: Context) : TxLink, Closeable {
             val arm = DashKitLine.ARM.toByteArray()
             var lastRequest = 0L
             var silentSince = SystemClock.elapsedRealtime()
+            var listedAt = 0L
             while (!closed) {
                 val now = SystemClock.elapsedRealtime()
                 if (output != null && now - lastRequest >= 1000) {
@@ -414,7 +415,8 @@ class DashKitUsb(private val context: Context) : TxLink, Closeable {
                 val n = connection.bulkTransfer(input, chunk, chunk.size, 20)
                 if (n <= 0) {
                     // a timeout and a pulled cable both give -1: tell them apart by whether the device is still listed
-                    if (now - silentSince > 1000 && find() == null) throw IOException("DashKit unplugged")
+                    // asked once a second, not at every 20 ms timeout: listing the devices is a call to the system
+                    if (now - silentSince > 1000 && now - listedAt >= 1000) { listedAt = now; if (find() == null) throw IOException("DashKit unplugged") }
                     continue
                 }
                 silentSince = now
