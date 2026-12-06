@@ -10,6 +10,7 @@ import com.ehoeve.canlens.core.CandumpStream
 import com.ehoeve.canlens.core.CommaFinder
 import com.ehoeve.canlens.core.CommaStatus
 import com.ehoeve.canlens.core.DashKitStatus
+import com.ehoeve.canlens.core.EspImage
 import com.ehoeve.canlens.core.CommaStream
 import com.ehoeve.canlens.core.FrameSink
 import com.ehoeve.canlens.core.FrameStore
@@ -24,12 +25,20 @@ import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import kotlin.concurrent.thread
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import androidx.core.content.edit
 
 enum class LiveSource { NONE, COMMA, DASHKIT }
+
+/** dashkitd's firmware install port on the comma. */
+const val COMMA_INSTALL_PORT = 62402
+/** After "O,ok": the restart into the new slot, then how long its "V" and "M" lines may take. */
+private const val VERIFY_SETTLE_MS = 3_000L
+private const val VERIFY_MS = 60_000L
 
 /** Phone sensor frames waiting for the car's to pass their time: a few seconds of them; older ones go first. */
 private const val MAX_PENDING = 1000
@@ -198,6 +207,100 @@ class LiveState(
             scope.launch {
                 report(result.fold({ if (it == "O,ok") "Firmware installed over USB: the DashKit is restarting" else "Not installed: ${it.removePrefix("O,error ")}" }, { "Not installed: ${it.message}" }))
             }
+        }
+    }
+
+    /** An install through the comma is under way: a second one waits for it. */
+    var commaInstalling by mutableStateOf(false); private set
+
+    /**
+     * Installs [image] (checked with [EspImage.problem], described by [app]) into the DashKit plugged into the comma,
+     * through dashkitd's install port ([COMMA_INSTALL_PORT]): the comma checks [token] and the image's sha256, then runs
+     * the firmware's own USB install; also while driving. The comma stream stays open, so the DashKit's "V" and
+     * "M" lines after its restart say whether the new build is up; the report names what didn't come.
+     */
+    fun flashThroughComma(image: ByteArray, app: EspImage.App, token: String) {
+        val host = commaAddress.substringBefore(':').trim()
+        when {
+            commaInstalling -> { report("An install through the comma is already running"); return }
+            source != LiveSource.COMMA || commaDashKit == null -> { report("Not installed: connect to the comma first"); return }
+            host.isEmpty() -> { report("Not installed: the comma's address isn't known yet"); return }
+            token.isBlank() || token.any { it.isWhitespace() } -> { report("Not installed: enter the comma's install token"); return }
+        }
+        commaInstalling = true
+        scope.launch(Dispatchers.IO) {
+            val progress = { text: String -> scope.launch { report(text) }; Unit }
+            val result = runCatching { sendToComma(host, image, token, progress) }
+            val outcome = result.fold({ answer ->
+                when {
+                    answer == "O,ok" -> verifyInstall(app, progress)
+                    answer.startsWith("R ") -> "Refused by the comma: ${answer.removePrefix("R ")}"
+                    else -> "Not installed: ${answer.removePrefix("O,error").trim().ifEmpty { "the DashKit said no" }}"
+                }
+            }, { "Not installed: ${it.message ?: it.javaClass.simpleName}" })
+            scope.launch { report(outcome); commaInstalling = false }
+        }
+    }
+
+    /** One install request on dashkitd's port; returns its final line ("O,ok", "O,error …" or "R …"). */
+    private fun sendToComma(host: String, image: ByteArray, token: String, progress: (String) -> Unit): String =
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(host, COMMA_INSTALL_PORT), 5_000)
+            // the DashKit's check after the last chunk takes a while: dashkitd waits up to 60 s for it
+            socket.soTimeout = 90_000
+            val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+            val output = socket.getOutputStream()
+            output.write("OTA ${image.size} ${EspImage.sha256(image)} $token\n".toByteArray(Charsets.US_ASCII))
+            output.flush()
+            // "S" before the image: a refusal comes instead, before anything large is sent
+            val first = input.readLine() ?: throw IOException("the comma closed the connection (is dashkitd's install port running?)")
+            if (first != "S") return@use first
+            progress("Sending the firmware to the comma")
+            output.write(image)
+            output.flush()
+            var line: String
+            do {
+                line = input.readLine()?.trim() ?: throw IOException("the comma closed the connection without an answer")
+                if (line.startsWith("P ")) progress("Installing through the comma: ${line.removePrefix("P ")} %")
+            } while (!line.startsWith("O,") && !line.startsWith("R "))
+            line
+        }
+
+    /**
+     * After "O,ok" the DashKit restarts into the new slot; it is up when a "V" line names [app]'s build and an "M" line
+     * came after the restart. The comma stream's DashKit status may be replaced by a reconnect meanwhile: a new one
+     * counts every line it got.
+     */
+    private fun verifyInstall(app: EspImage.App, progress: (String) -> Unit): String {
+        progress("Installed: the DashKit is restarting, waiting for it")
+        Thread.sleep(VERIFY_SETTLE_MS)
+        val before = commaDashKit
+        val builds = before?.builds ?: 0L
+        val metrics = before?.metricsLines ?: 0L
+        val until = System.nanoTime() + VERIFY_MS * 1_000_000
+        var buildOk = false
+        var metricsOk = false
+        var lastBuild = ""
+        while (System.nanoTime() < until) {
+            val now = commaDashKit
+            if (now != null) {
+                val fresh = now !== before
+                if ((fresh && now.builds > 0) || now.builds > builds) {
+                    lastBuild = now.build
+                    if (EspImage.sameBuild(now.build, app)) buildOk = true
+                }
+                if ((fresh && now.metricsLines > 0) || now.metricsLines > metrics) metricsOk = true
+            }
+            if (buildOk && metricsOk) return "Firmware installed through the comma: the DashKit runs ${app.build} and reports again"
+            Thread.sleep(500)
+        }
+        val seconds = (VERIFY_SETTLE_MS + VERIFY_MS) / 1000
+        return when {
+            buildOk -> "Installed, and the DashKit says it runs ${app.build}, but no metrics line came within $seconds s"
+            lastBuild.isNotEmpty() -> "Installed, but the DashKit says it runs $lastBuild, not ${app.build}: it may have gone back to the old slot" +
+                if (metricsOk) "" else "; no metrics line either"
+            metricsOk -> "Installed and the DashKit reports again, but it didn't say its build within $seconds s"
+            else -> "Installed, but nothing came from the DashKit within $seconds s (no build line, no metrics): check it, and the comma stream"
         }
     }
 

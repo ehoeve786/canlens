@@ -418,6 +418,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun secretName(id: String) = "namingKey:$id"
 
+    /** dashkitd's install token (the comma's /data/tools/dashkit-ota-token), encrypted like the API keys. */
+    var commaInstallToken: String
+        get() = secrets.get("commaInstallToken")
+        set(value) { secrets.put("commaInstallToken", value.trim()) }
+
     fun entryKey(id: String): String = secrets.get(secretName(id))
     fun setEntryKey(id: String, value: String) { secrets.put(secretName(id), value.trim()) }
 
