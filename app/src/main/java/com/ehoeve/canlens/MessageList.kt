@@ -420,7 +420,7 @@ private class PickedFirmware(val image: ByteArray, val app: EspImage.App?, val p
 private fun CommaFirmware(model: AppModel, onClose: () -> Unit) {
     SectionTitle("DashKit firmware through the comma")
     var token by remember { mutableStateOf(model.commaInstallToken) }
-    OutlinedTextField(token, { token = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Install token") },
+    OutlinedTextField(token, { token = it.trim(); model.commaInstallToken = token }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Install token") },
         visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
     Hint("On the comma: cat /data/tools/dashkit-ota-token. Kept encrypted on this phone.")
     val scope = rememberCoroutineScope()
