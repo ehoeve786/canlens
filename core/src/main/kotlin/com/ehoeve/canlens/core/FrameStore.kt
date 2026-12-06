@@ -48,9 +48,11 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
         private val b = allocate(size)
         operator fun get(i: Int): Byte = b.get(i)
         operator fun set(i: Int, v: Byte) { b.put(i, v) }
-        // byte by byte at absolute places: a bulk get or put goes through the buffer's position, which readers on other threads share
+        // byte by byte at absolute places: a bulk get goes through the buffer's position, which readers on other threads share
         fun get(from: Int, into: ByteArray, at: Int, length: Int) { for (k in 0 until length) into[at + k] = b.get(from + k) }
-        fun put(at: Int, from: ByteArray, offset: Int, length: Int) { for (k in 0 until length) b.put(at + k, from[offset + k]) }
+        /** The one writer's own view (a position of its own), for bulk puts; only [put] moves it, under the store's lock. */
+        private val writer = b.duplicate()
+        fun put(at: Int, from: ByteArray, offset: Int, length: Int) { (writer as java.nio.Buffer).position(at); writer.put(from, offset, length) }
 
         /** For a scan that copies every frame, on one thread: bulk gets through a position of its own, twice as fast on a phone. */
         fun reader() = Reader(b.duplicate())
