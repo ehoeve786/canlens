@@ -90,8 +90,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ehoeve.canlens.core.Dbc
+import com.ehoeve.canlens.core.EspImage
 import com.ehoeve.canlens.core.FrameStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import kotlinx.coroutines.withContext
 import androidx.core.content.edit
 import android.annotation.SuppressLint
@@ -387,6 +391,7 @@ private fun LiveSheet(model: AppModel, onClose: () -> Unit) {
                         placeholder = { Text("Found automatically") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                     Hint("Can stay empty: the app finds the comma on this phone's Wi-Fi or hotspot, also after its address changed. The comma must run cereal's bridge. All of its buses are streamed.")
                     Button(onClick = { go { model.live.startComma(address) } }, modifier = Modifier.fillMaxWidth()) { Text("Connect to comma") }
+                    CommaFirmware(model, onClose)
                 }
                 LivePage.DASHKIT -> {
                     SectionTitle("Over USB")
@@ -403,6 +408,78 @@ private fun LiveSheet(model: AppModel, onClose: () -> Unit) {
 }
 
 private enum class LivePage { SOURCES, COMMA, DASHKIT }
+
+/** A firmware file picked for the comma install: the image and what it says it is, or why it can't go. */
+private class PickedFirmware(val image: ByteArray, val app: EspImage.App?, val problem: String?)
+
+/**
+ * Installs DashKit firmware through the comma it is plugged into (dashkitd's install port), with the comma's install
+ * token; while the comma stream runs, so the DashKit's lines after its restart say whether the new build came up.
+ */
+@Composable
+private fun CommaFirmware(model: AppModel, onClose: () -> Unit) {
+    SectionTitle("DashKit firmware through the comma")
+    var token by remember { mutableStateOf(model.commaInstallToken) }
+    OutlinedTextField(token, { token = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Install token") },
+        visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+    Hint("On the comma: cat /data/tools/dashkit-ota-token. Kept encrypted on this phone.")
+    val scope = rememberCoroutineScope()
+    var picked by remember { mutableStateOf<PickedFirmware?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            picked = withContext(Dispatchers.IO) {
+                runCatching {
+                    // a firmware file is at most a slot (2 MiB); a bigger file is read only far enough to say so
+                    val image = (model.getApplication<android.app.Application>().contentResolver.openInputStream(uri) ?: throw java.io.IOException("can't read the file"))
+                        .use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(64 * 1024)
+                            while (out.size() <= EspImage.SLOT_BYTES) { val n = input.read(buffer); if (n < 0) break; out.write(buffer, 0, n) }
+                            out.toByteArray()
+                        }
+                    PickedFirmware(image, EspImage.app(image), EspImage.problem(image))
+                }.getOrElse { PickedFirmware(ByteArray(0), null, it.message ?: "can't read the file") }
+            }
+        }
+    }
+    val streaming = model.live.source == LiveSource.COMMA
+    OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = streaming && !model.live.commaInstalling && token.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+        Text(if (model.live.commaInstalling) "Installing through the comma" else "Install firmware through the comma")
+    }
+    Hint(if (!streaming) "Connect to the comma first: after the DashKit restarts, its lines on that stream say whether the new firmware runs."
+        else "The app-only .bin. The car must be parked and off: the comma refuses otherwise.")
+    picked?.let { p ->
+        val app = p.app
+        val park = model.tx.inPark()
+        val blocked = p.problem ?: if (park == false) "the car isn't in Park" else null
+        AlertDialog(
+            onDismissRequest = { picked = null },
+            title = { Text(if (blocked == null) "Install this firmware?" else "Can't install") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (blocked != null) Text(blocked.replaceFirstChar { it.uppercase() })
+                    if (app != null) {
+                        Text("${app.project.ifEmpty { "(no project name)" }} ${app.version}")
+                        Hint("Built ${app.build} · ${p.image.size / 1024} KiB · sha256 ${EspImage.sha256(p.image).take(12)}")
+                    }
+                    if (blocked == null) {
+                        if (park == null) Hint("No loaded DBC decodes the gear here, so CANLens can't check Park; the comma still refuses while the car is on.")
+                        Text("Park the car and switch it off. The DashKit restarts; if the new firmware doesn't start, it goes back to the one it runs now.")
+                    }
+                }
+            },
+            confirmButton = {
+                if (blocked == null && app != null) TextButton(onClick = {
+                    model.commaInstallToken = token
+                    model.live.flashThroughComma(p.image, app, token)
+                    picked = null
+                    onClose()
+                }) { Text("Install") }
+            },
+            dismissButton = { TextButton(onClick = { picked = null }) { Text(if (blocked == null) "Cancel" else "Close") } },
+        )
+    }
+}
 
 /** A live source: tap to connect; its gear opens its setup. */
 @Composable

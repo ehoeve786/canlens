@@ -19,6 +19,9 @@ class DashKitStatus {
     @Volatile var metrics: LongArray? = null
     /** When the firmware it runs was built ("V" line), empty until said: tells one build from the next. */
     @Volatile var build = ""
+    /** "V" and "M" lines so far: a new one after a restart says the firmware is up and running. */
+    @Volatile var builds = 0L; private set
+    @Volatile var metricsLines = 0L; private set
     /** The firmware log, the last [LOG_LINES]; [logLines] counts every line ever added. */
     private val log = ArrayDeque<String>()
     @Volatile var logLines = 0L; private set
@@ -44,9 +47,9 @@ class DashKitStatus {
             logLines++
             return
         }
-        if (line.startsWith("V,")) { build = line.substring(2).trim(); return }
+        if (line.startsWith("V,")) { build = line.substring(2).trim(); builds++; return }
         val fields = line.split(',')
-        if (fields[0] == "M" && fields.size > METRICS.size) { metrics = LongArray(METRICS.size) { fields[it + 1].toLongOrNull() ?: 0 }; return }
+        if (fields[0] == "M" && fields.size > METRICS.size) { metrics = LongArray(METRICS.size) { fields[it + 1].toLongOrNull() ?: 0 }; metricsLines++; return }
         if (fields[0] == "H" && fields.size >= 5) {
             armed = fields[1] == "1"
             sent = fields[2].toLongOrNull() ?: sent
