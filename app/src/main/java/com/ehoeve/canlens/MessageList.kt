@@ -447,11 +447,10 @@ private fun CommaFirmware(model: AppModel, onClose: () -> Unit) {
         Text(if (model.live.commaInstalling) "Installing through the comma" else "Install firmware through the comma")
     }
     Hint(if (!streaming) "Connect to the comma first: after the DashKit restarts, its lines on that stream say whether the new firmware runs."
-        else "The app-only .bin. The car must be parked and off: the comma refuses otherwise.")
+        else "The app-only .bin. Works while driving: openpilot's lane-change check goes without the DashKit's lanes for about a minute.")
     picked?.let { p ->
         val app = p.app
-        val park = model.tx.inPark()
-        val blocked = p.problem ?: if (park == false) "the car isn't in Park" else null
+        val blocked = p.problem
         AlertDialog(
             onDismissRequest = { picked = null },
             title = { Text(if (blocked == null) "Install this firmware?" else "Can't install") },
@@ -462,10 +461,8 @@ private fun CommaFirmware(model: AppModel, onClose: () -> Unit) {
                         Text("${app.project.ifEmpty { "(no project name)" }} ${app.version}")
                         Hint("Built ${app.build} · ${p.image.size / 1024} KiB · sha256 ${EspImage.sha256(p.image).take(12)}")
                     }
-                    if (blocked == null) {
-                        if (park == null) Hint("No loaded DBC decodes the gear here, so CANLens can't check Park; the comma still refuses while the car is on.")
-                        Text("Park the car and switch it off. The DashKit restarts; if the new firmware doesn't start, it goes back to the one it runs now.")
-                    }
+                    if (blocked == null) Text("The DashKit restarts; if the new firmware doesn't start, it goes back to the one it runs now. " +
+                        "Until it's back (about a minute), openpilot has no DAS_lanes from it, so its lane-change check holds lane changes back.")
                 }
             },
             confirmButton = {

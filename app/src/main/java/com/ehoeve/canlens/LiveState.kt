@@ -215,8 +215,8 @@ class LiveState(
 
     /**
      * Installs [image] (checked with [EspImage.problem], described by [app]) into the DashKit plugged into the comma,
-     * through dashkitd's install port ([COMMA_INSTALL_PORT]): the comma checks [token], that the car is off and the
-     * image's sha256, then runs the firmware's own USB install. The comma stream stays open, so the DashKit's "V" and
+     * through dashkitd's install port ([COMMA_INSTALL_PORT]): the comma checks [token] and the image's sha256, then runs
+     * the firmware's own USB install; also while driving. The comma stream stays open, so the DashKit's "V" and
      * "M" lines after its restart say whether the new build is up; the report names what didn't come.
      */
     fun flashThroughComma(image: ByteArray, app: EspImage.App, token: String) {

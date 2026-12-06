@@ -192,9 +192,6 @@ class TxState(context: Context, private val store: FrameStore, private val scope
     /** A live stream is open and frames come in. */
     val streaming: Boolean get() = live.source != LiveSource.NONE && live.flowing
 
-    /** Whether the stream's gear signal says Park; null when no loaded DBC decodes one ([TxGuard.inPark]). */
-    fun inPark(): Boolean? = TxGuard.inPark(store) { dbc.decoder(it.bus, it.id) }
-
     /** What to confirm before Send once sends a frame of [message]; null when nothing ([TxGuard.sendOnceWarning]). */
     fun sendOnceWarning(message: FrameStore.Message): String? = TxGuard.sendOnceWarning(
         dbc.decoder(message.bus, message.id)?.name, streaming, TxGuard.inPark(store) { dbc.decoder(it.bus, it.id) },
