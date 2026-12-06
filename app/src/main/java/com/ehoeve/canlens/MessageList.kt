@@ -391,7 +391,7 @@ private fun LiveSheet(model: AppModel, onClose: () -> Unit) {
                         placeholder = { Text("Found automatically") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                     Hint("Can stay empty: the app finds the comma on this phone's Wi-Fi or hotspot, also after its address changed. The comma must run cereal's bridge. All of its buses are streamed.")
                     Button(onClick = { go { model.live.startComma(address) } }, modifier = Modifier.fillMaxWidth()) { Text("Connect to comma") }
-                    CommaFirmware(model, onClose)
+                    CommaFirmware(model, address, onClose)
                 }
                 LivePage.DASHKIT -> {
                     SectionTitle("Over USB")
@@ -414,10 +414,10 @@ private class PickedFirmware(val image: ByteArray, val app: EspImage.App?, val p
 
 /**
  * Installs DashKit firmware through the comma it is plugged into (dashkitd's install port), with the comma's install
- * token; while the comma stream runs, so the DashKit's lines after its restart say whether the new build came up.
+ * token, at the address above (or where it was found last); no live stream needed.
  */
 @Composable
-private fun CommaFirmware(model: AppModel, onClose: () -> Unit) {
+private fun CommaFirmware(model: AppModel, address: String, onClose: () -> Unit) {
     SectionTitle("DashKit firmware through the comma")
     var token by remember { mutableStateOf(model.commaInstallToken) }
     OutlinedTextField(token, { token = it.trim(); model.commaInstallToken = token }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Install token") },
@@ -442,12 +442,10 @@ private fun CommaFirmware(model: AppModel, onClose: () -> Unit) {
             }
         }
     }
-    val streaming = model.live.source == LiveSource.COMMA
-    OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = streaming && !model.live.commaInstalling && token.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+    OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, enabled = !model.live.commaInstalling && token.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
         Text(if (model.live.commaInstalling) "Installing through the comma" else "Install firmware through the comma")
     }
-    Hint(if (!streaming) "Connect to the comma first: after the DashKit restarts, its lines on that stream say whether the new firmware runs."
-        else "The app-only .bin. Works while driving: openpilot's lane-change check goes without the DashKit's lanes for about a minute.")
+    Hint("The app-only .bin; no live stream needed. Works while driving: openpilot's lane-change check goes without the DashKit's lanes for about a minute.")
     picked?.let { p ->
         val app = p.app
         val blocked = p.problem
@@ -468,7 +466,7 @@ private fun CommaFirmware(model: AppModel, onClose: () -> Unit) {
             confirmButton = {
                 if (blocked == null && app != null) TextButton(onClick = {
                     model.commaInstallToken = token
-                    model.live.flashThroughComma(p.image, app, token)
+                    model.live.flashThroughComma(p.image, app, token, address)
                     picked = null
                     onClose()
                 }) { Text("Install") }
