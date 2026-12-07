@@ -1,8 +1,10 @@
 # Handoff
 
-Last updated: 2026-12-07 14:55 Z; trimmed to CANLens only the same day.
+Last updated: 2026-12-07 16:20 Z.
 
-Status of this repo, for any agent or person who picks it up with no history. Written against `main` at `8085193` (#45). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
+Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `aad5e5e` (#46). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
+
+**Start here:** read *Current state*, then *TODO*, then *Open questions*. `AGENTS.md` is the code map; this file is the status. Update both after every piece of work, in the same commit.
 
 ## CANLens
 
@@ -10,6 +12,7 @@ Status of this repo, for any agent or person who picks it up with no history. Wr
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
+| #46 | 2026-12-07 15:33 Z | `aad5e5e` | This file trimmed to CANLens only (other projects' status removed). Docs only. |
 | #45 | 2026-12-07 01:47 Z | `8085193` | The install steps read the new DashKit firmware's own log (`FirmwareLog`, `:core`): the `fw_update` lines (target slot, verified, where it stopped) fill in the upload and check steps; the boot line (reset reason, running slot, failed slot, build) decides restart and build, and fails the install on a crash or watchdog reset, the written slot marked invalid, or another slot running; `app confirmed valid` ends the last step. The app waits 200 s for dashkitd's answer, since dashkitd now waits 180 s. |
 | #44 | 2026-12-07 01:31 Z | `3640e0e` | Diagnostics after the first real install failed (686 KiB taken, no `O,` line within 60 s, the DashKit came back on its old build). dashkitd waits 180 s, relays the DashKit's log (`L`) and says `O,restarted`; the app shows the log under each step, *Share log*, and freezes the upload rate at the end (it kept falling). |
 | #43 | 2026-12-07 00:17 Z | `8d31e94` | Progress view for comma installs: steps with spinner, ✓ or ✗, detail and elapsed time; upload bytes, %, KiB/s from the DashKit's own `K`s; foreground `InstallService` with a progress notification; the screen stays on while it shows (`InstallSteps`, tested). |
@@ -26,10 +29,29 @@ Earlier history (#22–#33) is in `AGENTS.md`.
 
 ### Current state
 
-- `main` builds green; build 334 (`8085193`, published 2026-12-07 01:51 Z) is on the `latest` release as `canlens.apk`.
-- The comma runs dashkitd with the #44 protocol: rebooted 2026-12-07 ≈02:05 Z (check at 02:07 Z), port 62402 answers `R wrong install token` to a test with a fake token.
-- The DashKit still runs its old build, `V,Dec  3 2026 22:46:48`. The fixed firmware has not been installed.
+**Repo and releases** (checked 2026-12-07 16:15 Z):
+- `main` is at `aad5e5e` (#46) and builds green. Build 344 of it is on the `latest` release as [`canlens.apk`](https://github.com/ehoeve786/canlens/releases/download/latest/canlens.apk) (published 15:36 Z). The app code is the same as build 334 (#45); #46 changed only this file.
+- No open PRs.
+- Remote branches besides `main`:
+
+  | Branch | State | Note |
+  |---|---|---|
+  | `ccr-0918968a-xphauy` | = `main` | Working branch of the session that wrote this. |
+  | `ccr-7aab56b4-sitg54` | merged, 1 behind | Branch of #41–#45. Safe to delete. |
+  | `ccr-82b55d4b-k90n1k` | merged, 42 behind | Old (2026-11-29). Safe to delete. |
+  | `ccr-6b4f88f6-s32p8g` | **1 commit not on `main`**, 42 behind | "DBC: read and write signal [min\|max]" (2026-11-29). Never merged; see *Open questions*. |
+  | `cursor/tesla-layout-corrections-0f22` | **1 commit not on `main`**, 20 behind | "Suggest corrected Tesla layouts for the compressor and rear power" (2026-12-02). Never merged; see *Open questions*. |
+
+**Devices** (last checked 2026-12-07 ≈02:07 Z; not rechecked since):
+- The comma runs dashkitd with the #44 protocol, loaded at the 2026-12-07 ≈02:05 Z reboot.
+- The DashKit runs its old build, `V,Dec  3 2026 22:46:48`. The fixed firmware has not been installed.
 - No comma install has succeeded yet.
+
+**How to check the devices** (needs SSH to the comma or the phone on its Wi-Fi):
+- dashkitd version: on the comma, `sha256sum /data/tools/dashkitd.py`, and compare with the table in *dashkitd.py on the comma*.
+- Install port up: a connection to `<comma>:62402` with a wrong token gets `R wrong install token`.
+- DashKit build: the `diag dashkit V,<build>` lines on `<comma>:62401` (about one a second), or CANLens's live sheet › comma, which shows the DashKit's build while streaming.
+- Car off before any reboot: `/data/params/d/IsOnroad` reads 0.
 
 ### DashKit firmware through the comma: design
 
@@ -127,19 +149,35 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 - **The DBCs disagree.** The joshwardell and owner layouts conflict on 0x212, 0x292 and 0x27D. Check any decode against a physical quantity before trusting it.
 - **`build.yml` has a stale comment:** it still mentions `app/lint-baseline.xml`, which was removed in #23.
 
-### TODO (with context)
+### TODO (ordered; each with when it was raised and when it is done)
 
-1. **First install of the fixed DashKit firmware** (raised 2026-12-07 before 01:44 Z, when #45 was opened; exact time not logged). Over Bluetooth from the DashPilot app, by the owner. Then try a comma install of a later build through CANLens: live sheet › comma › *Install firmware through the comma*. Check that the steps reach "Still up" with `app confirmed valid`. If it fails, *Share log* has the DashKit's own lines.
-2. **Put dashkitd under version control** (raised 2026-12-07 ≈14:46 Z). Most likely in DashPilot's repo, which owns the bridge, with the comma copy as a deploy target. Include the hash table above.
-3. **dashkitd hardening** (raised 2026-12-07 before 01:31 Z; owner approval needed before deploying):
+1. **First install of the fixed DashKit firmware, then a comma install through CANLens** (raised 2026-12-07 before 01:44 Z). Owner only: the first install goes over Bluetooth from the DashPilot app, because the old firmware's USB path is the one that fails. Then install a later build with CANLens: live sheet › comma › *Install firmware through the comma*.
+   - Done when: every step reaches ✓ through "Still up", the boot line names the written slot, `app confirmed valid` appears, and the `V` line shows the new build 30 s later. If it fails, attach *Share log* to the report.
+2. **dashkitd hardening** (raised 2026-12-07 before 01:31 Z; needs the owner's yes before it is deployed):
    - hold the other writers (sport_kd etc.) during the transfer;
    - wait at least 15 s after the restart before reopening the port, and reopen without toggling DTR/RTS;
    - relay the boot line's reset reason.
-4. **Map the charge taper** (raised 2026-12-07 02:41 Z). Record a full session from about 70 % to the end and list every `userChargeCurrentLimitMode` / `chargeCurrentLimitMode` change. Collect other values too, such as a station-limited session or a hot battery.
-5. **Find what sends 0x27D** (found 2026-12-07 02:20 Z) on all four buses. Possibly the DashKit, dashkitd, or a panda echo: compare with a recording that has the DashKit unplugged.
-6. **Fix or drop the 0x29D current scale** (found 2026-12-07 02:20 Z), using a recording with a known charger output.
+   - Done when: the new file's sha256 is in the table, a backup of the old one sits next to it, and one install through the comma passes item 1's check.
+3. **Put dashkitd under version control** (raised 2026-12-07 ≈14:46 Z). Where is an open question (below).
+   - Done when: the running file's sha256 matches a committed file, and the repo says how to deploy it.
+4. **Map the charge taper** (raised 2026-12-07 02:41 Z). Record a full session from about 70 % to the end.
+   - Done when: every `userChargeCurrentLimitMode` / `chargeCurrentLimitMode` value seen is listed with what the dash said at that moment, and added as value names to the DBC used.
+5. **Find what sends 0x27D** (found 2026-12-07 02:20 Z), the constant frame on all four buses.
+   - Done when: a recording with the DashKit unplugged shows whether 0x27D is still there, and the source is written in *Charging-limit findings*.
+6. **Fix or drop the 0x29D current scale** (found 2026-12-07 02:20 Z).
+   - Done when: against a recording with a known charger output, `CP_evseOutputDcCurrent` matches pack current within 2 %, or the signal is marked unreliable in the DBC.
 7. **Fix the stale comment in `build.yml`** (stale since #23, merged 2026-11-30 17:08 Z).
-8. **Suggestion-filter gaps** listed in `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
+   - Done when: the comment no longer mentions `app/lint-baseline.xml`, CI is green, and the gap is removed from `AGENTS.md`.
+8. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
+   - Done when: each has a `:core` test that fails before the change and passes after it.
+
+### Open questions (waiting on the owner)
+
+- **dashkitd hardening (TODO 2):** deploy it? A stricter "hold the port 15 s" version was already declined once.
+- **Where dashkitd's source should live (TODO 3):** this repo, DashPilot's, or a repo of its own.
+- **The two unmerged branches:** `ccr-6b4f88f6-s32p8g` (DBC `[min|max]`) and `cursor/tesla-layout-corrections-0f22` (Tesla layout corrections). Revive them as PRs, or delete them?
+- **Delete the merged branches** `ccr-7aab56b4-sitg54` and `ccr-82b55d4b-k90n1k`?
+- **Pause *keep decoding* while the app is off screen?** Left out of #39 because it changes behaviour.
 
 ### Build and test
 
@@ -157,6 +195,8 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 - **Logic** that can be tested belongs in `:core`, with a test in `core/src/test/...`.
 - **Docs:** keep `AGENTS.md` current in the same commit as any change.
 - **Merging:** squash-merge PRs. Merging and pushing to `main` need the owner's confirmation in the session doing it.
+- **Cloud sessions:** Google's Maven is blocked, so `:app` can't build locally. `:core:test` runs in a copy of the project with only `:core` in its settings (the Kotlin JVM plugin and JUnit come from Maven Central, which can rate-limit: retry). CI is the check for `:app`.
+- **Getting the APK:** after a green build of `main`, download the `canlens.apk` asset of the `latest` release (`gh api repos/ehoeve786/canlens/releases/tags/latest`). The release notes give the commit and build number.
 
 ### Working rules
 - Pushes, PRs, merges, deletes and firmware flashing need the owner's confirmation in the owning session; relayed approvals don't count.
