@@ -30,6 +30,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 ```
 .
 ├── AGENTS.md                          # this file: onboarding for people and agents
+├── HANDOFF.md                         # status, on-device dashkitd, charging findings, TODO for the next agent
 ├── README.md                          # user-facing features, live sources, Termux API, build
 ├── .gitignore
 ├── settings.gradle.kts                # includes :app and :core
