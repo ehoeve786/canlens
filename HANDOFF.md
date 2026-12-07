@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-07 17:46 Z.
+Last updated: 2026-12-07 17:47 Z.
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `51ebac0` (#47). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -12,7 +12,7 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| (this change) | TBD | TBD | CANLENS Bot repo log. 2026-12-07 17:32–17:41 Z recheck: no open PRs; `main` read as `aad5e5e` (#46), build and lint success, publish success (latest APK build 344); no repo change, branch delete, or device access. The owner then asked to record this bot's repo work and when. Fetch at this commit: `main` `51ebac0` (#47), no open PRs, build/lint/publish success, latest APK build 351. #31 and #30 merge times below. Docs only. |
+| #48 | TBD | TBD | CANLENS Bot repo log. 2026-12-07 17:32–17:41 Z recheck: no open PRs; `main` read as `aad5e5e` (#46), build and lint success, publish success (latest APK build 344); no repo change, branch delete, or device access. The owner then asked to record this bot's repo work and when. Fetch at this commit: `main` `51ebac0` (#47), no open PRs, build/lint/publish success, latest APK build 351. #31 and #30 merge times below. Docs only. |
 | #47 | 2026-12-07 16:20 Z | `51ebac0` | Current state, to-do acceptance criteria, and open questions. Docs only. |
 | #46 | 2026-12-07 15:33 Z | `aad5e5e` | This file trimmed to CANLens only (other projects' status removed). Docs only. |
 | #45 | 2026-12-07 01:47 Z | `8085193` | The install steps read the new DashKit firmware's own log (`FirmwareLog`, `:core`): the `fw_update` lines (target slot, verified, where it stopped) fill in the upload and check steps; the boot line (reset reason, running slot, failed slot, build) decides restart and build, and fails the install on a crash or watchdog reset, the written slot marked invalid, or another slot running; `app confirmed valid` ends the last step. The app waits 200 s for dashkitd's answer, since dashkitd now waits 180 s. |
