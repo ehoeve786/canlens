@@ -1,8 +1,8 @@
 # Handoff
 
-Last updated: 2026-12-07 14:55 Z.
+Last updated: 2026-12-07 14:55 Z; trimmed to CANLens only the same day.
 
-Status of this repo and related work, for any agent or person who picks it up with no history. Written against `main` at `8085193` (#45). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
+Status of this repo, for any agent or person who picks it up with no history. Written against `main` at `8085193` (#45). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
 ## CANLens
 
@@ -115,7 +115,6 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
   - 0 W in the taper.
 - **0x27D:** one constant frame for a whole recording, identical on all four buses (`F20A0020B2CCCAAB`, later `EC0A0020B2CCB2AB`). It decodes to nonsense, for example a maximum voltage below the minimum. It is probably not the real CP charge-limits frame; what sends it is unknown.
 - **0x29D `CP_evseOutputDcCurrent`** (joshwardell layout) reads about 0.68× pack current. Its scale or field is probably wrong.
-- **What DashPilot did:** it took these into its PR #34. The dash shows "Cold battery" on mode == 6; otherwise "Battery" when the current sits on the BMS target. Its no-mode fallback compares the 0x332 brick TMin, not the 0x312 minPack, against the heat target minus 3 °C. That matches both recordings, so no margin change is needed.
 
 ### Known bugs and gotchas
 
@@ -158,57 +157,6 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 - **Logic** that can be tested belongs in `:core`, with a test in `core/src/test/...`.
 - **Docs:** keep `AGENTS.md` current in the same commit as any change.
 - **Merging:** squash-merge PRs. Merging and pushing to `main` need the owner's confirmation in the session doing it.
-
----- CROSS-PROJECT SUMMARY ----
-## Cross-project status (Dispatcher summary, 2026-12-07)
-
-Times marked (Dispatcher) were relayed and not checked in the CANLens session; CANLens times are from GitHub.
-
-Projects: CANLens (Android CAN tool), DashPilot (dash apps + bridge; also owns dashkit-firmware), PocketPilot (Android phone MCP), SecureRemote (SSH MCP). Hardware: DashKit (ESP32) on the C3X (comma, IQ.Pilot) by USB; dashkitd at /data/tools/dashkitd.py.
-
-### Done
-- Battery and leak review:
-  - CANLens #35–#39 (merged 2026-12-04 14:11–17:24 Z); PocketPilot #229 (Uber automation loop), #230; SecureRemote #92 (C3X keepalive 5 s).
-  - DashPilot #21–#26, #28 (revert of LeakCanary #27, which crashed release builds), #29–#31.
-- PocketPilot device.battery_usage:
-  - #231: compares the estimates with the real drain (merged ≈2026-12-05 20:48 Z (Dispatcher)).
-  - #232: flags impossible per-uid CPU (merged ≈2026-12-05 22:43 Z (Dispatcher)).
-  - Finding: on the owner's S23 Ultra (Android 17) the per-uid CPU counters are broken: they survive full-charge resets and jump by thousands of hours. This is a platform bug, not an app bug.
-- Phone configuration: Tesla app background location revoked (≈2026-12-05 02:30 Z (Dispatcher)) and its Bluetooth permissions revoked (≈2026-12-06 evening Z (Dispatcher)); Tessie handles the phone key; always-on display off (≈2026-12-06, time unknown (Dispatcher)).
-- DashKit firmware install through the comma:
-  - CANLens #41–#45 (corrected from #41–#43; merged 2026-12-06 23:50 Z – 2026-12-07 01:47 Z): TCP 62402 with token auth, the "S" handshake, progress view and foreground service; #44 the DashKit's log, 180 s wait and `O,restarted`; #45 reads the new firmware's update and boot lines.
-  - dashkitd.py is edited in place on the C3X and is NOT in git. Backups (corrected): dashkitd.py.pre-ota, .ota-parked, .ota-v3, .ota-v4. The running file is the #44 version (written 2026-12-07 00:31 Z); it was loaded at the reboot on 2026-12-07 ≈02:05 Z. Hashes are in the CANLens section above.
-  - The first install failed (≈2026-12-07 00:31 Z (Dispatcher)): all chunks K-acked, no O line, came back on the old build. Likely a 3 KB lanes_task stack overflow in esp_ota_end.
-  - Firmware fix on dashkit-firmware fix/usb-ota-stack-and-boot-log @ 36429f8 (≈2026-12-07 01:36 Z (Dispatcher)): 8 KB update task, boot/partition G line, O-line flush, BLE-OTA owner plus 30 s timeout.
-- Charging "Limited by" (DashPilot #34, opened ≈2026-12-07 02:33 Z (Dispatcher)):
-  - BMS_chargeCurrentLimitMode (0x472) == 6 → Cold battery.
-  - Otherwise, current within max(3 A, 2%) of BMS_voltageRegCurrentTarget (0x472) → Battery.
-  - Uses the 0x312 heat target against the 0x332 brick thermistor minimum (corrected: not the 0x312 min pack temperature); removes the 20 °C cut-off and the misleading "Up to 259 kW" (BMS_chgPowerAvailable).
-  - Recordings: can-log-comma-2026-12-06-191317 (02:13 Z), -192735 (02:27 Z) and -194027 (02:40 Z), all 2026-12-07, (Download/CANLens/comma on the phone).
-
-### Open / to do
-1. Dashboard lag (two phones on the DashKit), raised ≈2026-12-04 late evening Pacific / before 2026-12-05 02:18Z (Dispatcher) — awaiting owner approval:
-   - Firmware: 1a per-device BLE drop counters; 1b STREAM_PKTS 3→8; 1c latest-value-per-ID; 1d 15–30 ms connection interval; 1e sticky primary plus round-robin.
-   - Apps: 2a BlinkerHold 1000→500 ms, Ambient blinker on the lamp phase; 2b lightStatus in the background filter.
-   - Then the drive test plan (baseline, iPhone alone, Android foreground, blinker off, wake test).
-2. DashKit OTA:
-   - Merge 36429f8 to daily.
-   - First install via BLE OTA (the old firmware can't take the USB path safely), then verify the comma path.
-   - dashkitd must hold all other writers (sport_kd etc.) during the transfer, wait ≥15 s after the restart, reopen without toggling DTR/RTS, and report the boot reset reason.
-   - Optional: short sha in PROJECT_VER and the V line; a release job publishing dashkit-firmware.bin plus .sha256.
-3. Put /data/tools/dashkitd.py under version control (raised 2026-12-07 ≈14:46 Z).
-4. Charging limits:
-   - Map the taper (raised 2026-12-07 02:41 Z). userChargeCurrentLimitMode looks like 2 = cold, 0 = normal, 3 = "Battery Almost Full" (seen once, at 81%); needs a full-session recording.
-   - Follow-up PR for wording that matches the car.
-   - (Corrected: no margin change is needed.) The no-mode fallback compares the 0x332 brick TMin, which was 41.0 °C at the release against a 39.25 °C target, so it already releases with the car. The 0x312 minPack was 4.25 °C under the target, but the dash doesn't use it.
-   - Investigate 0x27D CP_dcChargeLimits (found 2026-12-07 02:20 Z): one constant frame on all 4 buses, so the station-limit flag is suspect.
-5. hephaestusd bug: Panda.can_recv() got an unexpected keyword 'timeout_ms'. Not yet routed.
-6. DashPilot: residual Activity leak (2 Activities after recreation); optional upstream PRs a–d; LeakCanary option (b).
-7. PocketPilot: coordinated Kotlin bump or close dependabot #226; optional folding of isolated uids in battery_usage.
-8. Battery follow-up:
-   - Screen-off drain ~92 mAh/h vs ~65 baseline.
-   - Confirm the Tesla BLE reconnects stay at 0.
-   - Optional Samsung bug report on the batterystats counters.
 
 ### Working rules
 - Pushes, PRs, merges, deletes and firmware flashing need the owner's confirmation in the owning session; relayed approvals don't count.
