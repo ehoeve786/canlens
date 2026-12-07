@@ -15,7 +15,7 @@ Two Gradle modules, JDK 17:
 
 **Live sources (current):** a comma device over Wi-Fi (openpilot `can` service on ZeroMQ; optional dashkitd chassis bus as candump on port 62401 → bus 3); a DashKit on the phone’s USB-C port. The DashKit’s Wi-Fi link was removed in #20. Bluetooth LE is for **transmit** when the DashKit’s USB port belongs to a comma 3X (`DashKitBle`), not a live frame source.
 
-**DashKit firmware through the comma:** the comma's setup page sends (no live stream needed; host from the address field, else `commaAddress`, else `CommaFinder` on the Wi-Fi) an app-only `.bin` to dashkitd’s install port **62402** (`LiveState.flashThroughComma`, `COMMA_INSTALL_PORT`). Protocol: `OTA <size> <sha256> <token>\n`; dashkitd answers `R <why>` (wrong/missing token, size outside 1..0x200000) or `S`, then takes the image, checks sha256 and `0xE9`, pauses its own port writes (`/tmp/dashkit_ota`), runs the firmware’s USB install (`O,<size>`, 512 bytes per `K`), sends `P <percent>` and relays the final `O,ok` / `O,error …`. The token is the comma’s `/data/tools/dashkit-ota-token` (mode 600), kept in `SecretStore` as `commaInstallToken` (saved as typed: *Connect to comma* closes the sheet). A `DashKitWatch` (its own `CandumpStream` to 62401, reconnecting, from before the install until the end) collects the DashKit's lines. After `O,ok` CANLens waits 3 s, then up to 60 s for a `V` line matching the image’s build (`EspImage.sameBuild`) and a new `M` line (`DashKitStatus.builds` / `metricsLines`), and reports which is missing. Allowed while driving (owner's call): the comma's `iq_carstate.py` reads the DashKit's frames (via dashkitd's FIFO) only for `dasLanesValid` → lane-change OK, which goes false while they are stale, and for logged raw values. The firmware is unsigned: sha256 is the only integrity check; rollback is the firmware’s (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). dashkitd lives on the comma (`/data/tools/dashkitd.py`), not in this repo.
+**DashKit firmware through the comma:** the comma's setup page sends (no live stream needed; host from the address field, else `commaAddress`, else `CommaFinder` on the Wi-Fi) an app-only `.bin` to dashkitd’s install port **62402** (`LiveState.flashThroughComma`, `COMMA_INSTALL_PORT`). Protocol: `OTA <size> <sha256> <token>\n`; dashkitd answers `R <why>` (wrong/missing token, size outside 1..0x200000) or `S`, then takes the image, checks sha256 and `0xE9`, pauses its own port writes (`/tmp/dashkit_ota`), runs the firmware’s USB install (`O,<size>`, 512 bytes per `K`), sends `B <bytes> <size>` (what the DashKit took, every 16 KiB and at the end), `P <percent>` (every 5 %), `W` (all written; the DashKit checks it) and relays the final `O,ok` / `O,error …`. The token is the comma’s `/data/tools/dashkit-ota-token` (mode 600), kept in `SecretStore` as `commaInstallToken` (saved as typed: *Connect to comma* closes the sheet). A `DashKitWatch` (its own `CandumpStream` to 62401, reconnecting, from before the install until the end) collects the DashKit's lines. Steps go to `InstallSteps` (`:core`): find, accept, upload (from `B`), check (from `W`), restart (any new line 1 s after `O,ok`), build (`V` matching `EspImage.sameBuild`, else failed), running (an `M` after that `V`), stays (another `M` 10 s on with no new `V`; the firmware marks the slot valid at 10 s). 60 s for restart..running, 25 s for stays. `LiveState.install` holds the snapshot; the progress dialog (Messages screen) keeps the screen on and can be hidden; `InstallService` (foreground, `connectedDevice`, wake lock ≤ 5 min) shows progress in a notification and leaves the result as one. Allowed while driving (owner's call): the comma's `iq_carstate.py` reads the DashKit's frames (via dashkitd's FIFO) only for `dasLanesValid` → lane-change OK, which goes false while they are stale, and for logged raw values. The firmware is unsigned: sha256 is the only integrity check; rollback is the firmware’s (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). dashkitd lives on the comma (`/data/tools/dashkitd.py`), not in this repo.
 
 **Logs:** openpilot `rlog`, candump, DashPilot CSV, Vector ASC, SavvyCAN/Cabana CSV; plain or zstd/bzip2/gzip. Recordings go to `Download/CANLens/<source>/<recording>/`; a stream starts its recording at its first frame unless *Record when a stream starts* is off (`LiveState.autoRecord`, on by default); a new file starts in the same folder at 25 MiB compressed (`Recorder`, `Sources.kt`), or earlier when a file would be too big for the phone to load whole.
 
@@ -66,6 +66,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │       │   ├── Json.kt                # small JSON reader/writer for :core (no org.json)
 │       │   ├── LinkLog.kt             # last N timestamped link steps (BLE), thread-safe
 │       │   ├── EspImage.kt            # DashKit firmware .bin checks, app description, sha256, V-line match
+│       │   ├── InstallSteps.kt        # comma install's steps, states, times, upload bytes/rate
 │       │   └── Reconnect.kt           # live retry backoff, sweep limit, no-frames stop, sensor rest
 │       └── test/
 │           ├── kotlin/com/ehoeve/canlens/core/
@@ -80,6 +81,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │           │   ├── SignalLayoutTest.kt
 │           │   ├── LinkLogTest.kt
 │           │   ├── EspImageTest.kt
+│           │   ├── InstallStepsTest.kt
 │           │   └── ReconnectTest.kt
 │           └── resources/
 │               └── sample.rlog        # fixture for log tests
@@ -109,6 +111,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
         │   ├── LocalApi.kt            # loopback HTTP on [::1]:62403
         │   ├── LiveState.kt           # live stream + recording
         │   ├── LiveService.kt         # foreground service / notification / wake lock
+        │   ├── InstallService.kt      # foreground service for a comma firmware install (progress notification)
         │   ├── Sources.kt             # USB DashKit I/O, log open, All-files vs MediaStore
         │   ├── DashKitBle.kt          # BLE GATT transmit client
         │   ├── Tx.kt                  # transmit UI (USB or BLE)
@@ -156,7 +159,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `app/.../Sources.kt` | USB DashKit I/O, log open, All-files vs MediaStore. |
 | `app/.../SecretStore.kt` | API keys encrypted with Android Keystore; left out of backup/transfer. |
 | `app/.../DbcState.kt` | Loaded DBC files, undo, export. |
-| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`, `MessageShareTest`, `LinkLogTest`, `ReconnectTest`, `EspImageTest`. |
+| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`, `MessageShareTest`, `LinkLogTest`, `ReconnectTest`, `EspImageTest`, `InstallStepsTest`. |
 | `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; on `main`, publish `canlens.apk` to the `latest` release (`versionCode` = run number). |
 
 Community DBC URLs (in `SignalState.COMMUNITY`): opendbc `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, joshwardell `Model3CAN.dbc`.
@@ -167,6 +170,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| #43 | Comma install progress: steps with spinner/✓/✗, detail and time; upload bytes, %, KiB/s from the DashKit’s own `K`s (dashkitd `B`/`W` lines); restart, build, metrics, still up at 10 s; foreground `InstallService` with a progress notification; screen kept on while shown (`InstallSteps`, tested). |
 | #42 | Comma firmware install without a live stream: host from the address field, the last address or a Wi-Fi search; a `DashKitWatch` (own connection to 62401) checks the restart's `V` / `M` lines. The install token is saved as typed (*Connect to comma* closed the sheet and dropped it). |
 | [#41](https://github.com/ehoeve786/canlens/pull/41) `307176e` | DashKit firmware through the comma: live sheet › comma › *Install firmware through the comma* sends the `.bin` to dashkitd on port 62402 with the comma’s install token; file details first, no Park or car-off check (works while driving), no live stream needed; after the restart, a `V` match and a fresh `M` line are awaited and the missing one is named (`EspImage`, `DashKitStatus.builds` / `metricsLines`, tested). Needs the matching dashkitd on the comma. |
 | [#40](https://github.com/ehoeve786/canlens/pull/40) | Performance review, no behaviour change: the USB stream asks Android whether the DashKit is still listed once a second on a silent bus (it asked at every 20 ms read timeout); a recording's time stamps are written without a string per frame (`appendSeconds`); `hexId` / `hexBytes` no longer go through `String.format` (every list row, every refresh); `FrameStore` writes a payload with one bulk put through the writer's own buffer view. Looked at and left: the 20 ms USB read timeout (transmit latency), sensor batching (frame order), the empty screen's logo animation. |
