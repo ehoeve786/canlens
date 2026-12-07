@@ -2,7 +2,7 @@ package com.ehoeve.canlens.core
 
 /**
  * How far an install of DashKit firmware through the comma got, step by step, each with its state, a detail line and
- * when it started and ended; the upload's bytes and rate. Fed from the install's own thread, read as [snapshot]s from
+ * when it started and ended; the upload's bytes and rate; the DashKit's log lines, each under the step it came in. Fed from the install's own thread, read as [snapshot]s from
  * any thread. A step that fails ends the install there; the steps after it stay pending.
  */
 class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
@@ -28,12 +28,17 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
         }
     }
 
-    data class Snapshot(val rows: List<Row>, val sent: Long, val total: Long, val bytesPerSecond: Double, val finished: Boolean, val failed: Step?) {
+    data class Snapshot(
+        val rows: List<Row>, val sent: Long, val total: Long, val bytesPerSecond: Double, val finished: Boolean, val failed: Step?,
+        /** True when the install failed and the DashKit still runs what it ran before. */
+        val oldFirmwareRuns: Boolean,
+        /** The DashKit's log lines, oldest first, the last [LOG_LINES], each with the step it came in. */
+        val log: List<Pair<Step, String>>,
+    ) {
         /** The upload's share done, 0..1; 0 until its size is known. */
         val fraction: Float get() = if (total > 0) (sent.toDouble() / total).toFloat().coerceIn(0f, 1f) else 0f
-        /** True when the install failed before the DashKit took the new image: what it ran before still runs. */
-        val oldFirmwareRuns: Boolean get() = failed != null && failed <= Step.CHECK
         val active: Row? get() = rows.firstOrNull { it.state == State.ACTIVE }
+        fun log(step: Step): List<String> = log.filter { it.first == step }.map { it.second }
     }
 
     private val rows = Step.entries.map { Row(it, State.PENDING, "", 0, 0) }.toMutableList()
@@ -41,8 +46,12 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
     private var total = 0L
     private var uploadStartMs = 0L
     private var uploadStartBytes = 0L
+    /** When the last byte was taken: the rate stays what it was then. */
+    private var uploadEndMs = 0L
     private var finished = false
     private var failed: Step? = null
+    private var oldFirmware = false
+    private val log = ArrayDeque<Pair<Step, String>>()
 
     /** Makes [step] the active one; steps before it that are still open count as done. */
     @Synchronized fun start(step: Step, detail: String = "") {
@@ -66,15 +75,26 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
         if (step == Step.entries.last()) finished = true
     }
 
-    /** [step] failed with [why]; the install ends there. Open steps before it count as done. */
-    @Synchronized fun fail(step: Step, why: String) {
+    /**
+     * [step] failed with [why]; the install ends there. Open steps before it count as done. [oldFirmware]: the DashKit
+     * still runs what it ran before (by default, when it failed before the DashKit took the image).
+     */
+    @Synchronized fun fail(step: Step, why: String, oldFirmware: Boolean = step <= Step.CHECK) {
         if (finished) return
         val now = clock()
         if (rows[step.ordinal].state == State.PENDING) rows[step.ordinal] = rows[step.ordinal].copy(startMs = now)
         for (i in 0 until step.ordinal) close(i, State.DONE, null, now)
         rows[step.ordinal] = rows[step.ordinal].copy(state = State.FAILED, detail = why, endMs = now)
         failed = step
+        this.oldFirmware = oldFirmware
         finished = true
+    }
+
+    /** A line of the DashKit's log, under the step that is running (the last one started, once finished). */
+    @Synchronized fun log(line: String) {
+        val step = rows.firstOrNull { it.state == State.ACTIVE }?.step ?: rows.lastOrNull { it.state != State.PENDING }?.step ?: Step.FIND
+        if (log.size == LOG_LINES) log.removeFirst()
+        log.addLast(step to line)
     }
 
     /** The DashKit took [bytes] of [size] ("B" lines): the rate counts from the first report on. */
@@ -82,15 +102,16 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
         if (uploadStartMs == 0L) { uploadStartMs = clock(); uploadStartBytes = bytes }
         sent = bytes
         total = size
+        if (bytes >= size && uploadEndMs == 0L) uploadEndMs = clock()
     }
 
     /** The step that is running, or null when none is (not started, or finished). */
     @Synchronized fun current(): Step? = rows.firstOrNull { it.state == State.ACTIVE }?.step
 
     @Synchronized fun snapshot(): Snapshot {
-        val seconds = (clock() - uploadStartMs) / 1000.0
+        val seconds = ((if (uploadEndMs != 0L) uploadEndMs else clock()) - uploadStartMs) / 1000.0
         val rate = if (uploadStartMs == 0L || seconds <= 0) 0.0 else (sent - uploadStartBytes) / seconds
-        return Snapshot(rows.toList(), sent, total, rate, finished, failed)
+        return Snapshot(rows.toList(), sent, total, rate, finished, failed, failed != null && oldFirmware, log.toList())
     }
 
     private fun close(index: Int, state: State, detail: String?, now: Long) {
@@ -100,6 +121,8 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
     }
 
     companion object {
+        const val LOG_LINES = 300
+
         /** "B <bytes> <size>" from dashkitd: bytes the DashKit took so far and the image's size; null for any other line. */
         fun bytesLine(line: String): Pair<Long, Long>? {
             val parts = line.trim().split(' ')
