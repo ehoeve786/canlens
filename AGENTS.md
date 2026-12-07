@@ -173,6 +173,8 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| [#47](https://github.com/ehoeve786/canlens/pull/47) | `HANDOFF.md` brought current (branches, release, devices, to-do with acceptance criteria, open questions); `AGENTS.md` and `HANDOFF.md` both kept current with every change. Docs only. |
+| [#46](https://github.com/ehoeve786/canlens/pull/46) `aad5e5e` | `HANDOFF.md` trimmed to this repo only. Docs only. |
 | #45 | Install steps read the new firmware's log: `fw_update` lines (slot, verified, stopped) in upload/check; the boot line (reset reason, running slot, failed slot, build) decides restart/build and names why it went back; `app confirmed valid` ends stays (`FirmwareLog`, tested). App waits 200 s for dashkitd's answer (it waits 180 s). |
 | #44 | Install diagnostics after the first real try (686 KiB taken, no `O,` line in 60 s, back on the old build): dashkitd waits 180 s, relays the DashKit’s log (`L`), reports `O,restarted`; the app shows the log per step, *Share log*, and the upload rate stays what it was at the end (it kept falling). |
 | #43 | Comma install progress: steps with spinner/✓/✗, detail and time; upload bytes, %, KiB/s from the DashKit’s own `K`s (dashkitd `B`/`W` lines); restart, build, metrics, still up at 10 s; foreground `InstallService` with a progress notification; screen kept on while shown (`InstallSteps`, tested). |
@@ -220,7 +222,7 @@ No `TODO`/`FIXME` markers in the Kotlin sources (`XXX` in DBC text is the standa
 
 ## Conventions
 
-- **Keep `AGENTS.md` current: update it in the same commit as any change.** If the change is a bug fix, feature, or convention shift, adjust the relevant sections (history, files, gaps, commands) in that commit. Do not leave the notes stale.
+- **Keep `AGENTS.md` and `HANDOFF.md` current: update them in the same commit as any change.** `HANDOFF.md` holds the status (branches, release, devices), the ordered to-do with acceptance criteria, and open questions; write both so any agent can pick up cold. This repo only. If the change is a bug fix, feature, or convention shift, adjust the relevant sections (history, files, gaps, commands) in that commit. Do not leave the notes stale.
 - Logic that can be unit-tested belongs in `:core`. Android, UI, and device I/O stay in `:app`.
 - Tests and local checks: `./gradlew :core:test :app:assembleDebug :app:lintDebug` (JDK 17). Lint is `warningsAsErrors` / `abortOnError`, **no baseline**. Checks that only track Google/Maven version numbers are disabled.
 - Short commit messages and PR descriptions. Recent feature PRs (#23–#27) were **squash-merged** into `main`.
