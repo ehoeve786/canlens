@@ -42,7 +42,8 @@ Earlier history (#22–#33) is in `AGENTS.md`.
   | `ccr-6b4f88f6-s32p8g` | **1 commit not on `main`**, 42 behind | "DBC: read and write signal [min\|max]" (2026-11-29). Never merged; see *Open questions*. |
   | `cursor/tesla-layout-corrections-0f22` | **1 commit not on `main`**, 20 behind | "Suggest corrected Tesla layouts for the compressor and rear power" (2026-12-02). Never merged; see *Open questions*. |
 
-**Devices** (last checked 2026-12-07 ≈02:07 Z; not rechecked since):
+**Devices** (comma and DashKit last checked 2026-12-07 ≈02:07 Z; not rechecked since):
+- The owner's phone has CANLens `0.1.334` (`versionName` = `0.1.<build>`), i.e. build 334 = `8085193` (#45). Read 2026-12-07 ≈16:15 Z by the coordinating session through PocketPilot; not checked here. Builds 335–344 changed only `AGENTS.md` / `HANDOFF.md`, so the phone already runs the current app code.
 - The comma runs dashkitd with the #44 protocol, loaded at the 2026-12-07 ≈02:05 Z reboot.
 - The DashKit runs its old build, `V,Dec  3 2026 22:46:48`. The fixed firmware has not been installed.
 - No comma install has succeeded yet.
@@ -168,7 +169,9 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
    - Done when: against a recording with a known charger output, `CP_evseOutputDcCurrent` matches pack current within 2 %, or the signal is marked unreliable in the DBC.
 7. **Fix the stale comment in `build.yml`** (stale since #23, merged 2026-11-30 17:08 Z).
    - Done when: the comment no longer mentions `app/lint-baseline.xml`, CI is green, and the gap is removed from `AGENTS.md`.
-8. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
+8. **Keep the phone on the latest build** (raised 2026-12-07 ≈16:15 Z; low priority: the phone's 0.1.334 has the same app code as build 344). Owner only: install `canlens.apk` from the `latest` release.
+   - Done when: Settings › Apps › CANLens shows `versionName` ≥ the build in the `latest` release notes (now `0.1.344`). Required before testing any later app change.
+9. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
    - Done when: each has a `:core` test that fails before the change and passes after it.
 
 ### Open questions (waiting on the owner)
@@ -196,6 +199,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 - **Docs:** keep `AGENTS.md` current in the same commit as any change.
 - **Merging:** squash-merge PRs. Merging and pushing to `main` need the owner's confirmation in the session doing it.
 - **Cloud sessions:** Google's Maven is blocked, so `:app` can't build locally. `:core:test` runs in a copy of the project with only `:core` in its settings (the Kotlin JVM plugin and JUnit come from Maven Central, which can rate-limit: retry). CI is the check for `:app`.
+- **Which build a phone runs:** `versionName` is `0.1.<build>` (`versionCode` = CI run number); the `latest` release notes name the build and commit.
 - **Getting the APK:** after a green build of `main`, download the `canlens.apk` asset of the `latest` release (`gh api repos/ehoeve786/canlens/releases/tags/latest`). The release notes give the commit and build number.
 
 ### Working rules
