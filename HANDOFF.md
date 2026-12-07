@@ -187,7 +187,7 @@ Projects: CANLens (Android CAN tool), DashPilot (dash apps + bridge; also owns d
   - Recordings: can-log-comma-2026-12-06-191317 (02:13 Z), -192735 (02:27 Z) and -194027 (02:40 Z), all 2026-12-07, (Download/CANLens/comma on the phone).
 
 ### Open / to do
-1. Dashboard lag (two phones on the DashKit), raised: unknown (Dispatcher has it) — awaiting owner approval:
+1. Dashboard lag (two phones on the DashKit), raised ≈2026-12-04 late evening Pacific / before 2026-12-05 02:18Z (Dispatcher) — awaiting owner approval:
    - Firmware: 1a per-device BLE drop counters; 1b STREAM_PKTS 3→8; 1c latest-value-per-ID; 1d 15–30 ms connection interval; 1e sticky primary plus round-robin.
    - Apps: 2a BlinkerHold 1000→500 ms, Ambient blinker on the lamp phase; 2b lightStatus in the background filter.
    - Then the drive test plan (baseline, iPhone alone, Android foreground, blinker off, wake test).
