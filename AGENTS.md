@@ -172,7 +172,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
-| next | Install steps read the new firmware's log: `fw_update` lines (slot, verified, stopped) in upload/check; the boot line (reset reason, running slot, failed slot, build) decides restart/build and names why it went back; `app confirmed valid` ends stays (`FirmwareLog`, tested). App waits 200 s for dashkitd's answer (it waits 180 s). |
+| #45 | Install steps read the new firmware's log: `fw_update` lines (slot, verified, stopped) in upload/check; the boot line (reset reason, running slot, failed slot, build) decides restart/build and names why it went back; `app confirmed valid` ends stays (`FirmwareLog`, tested). App waits 200 s for dashkitd's answer (it waits 180 s). |
 | #44 | Install diagnostics after the first real try (686 KiB taken, no `O,` line in 60 s, back on the old build): dashkitd waits 180 s, relays the DashKit’s log (`L`), reports `O,restarted`; the app shows the log per step, *Share log*, and the upload rate stays what it was at the end (it kept falling). |
 | #43 | Comma install progress: steps with spinner/✓/✗, detail and time; upload bytes, %, KiB/s from the DashKit’s own `K`s (dashkitd `B`/`W` lines); restart, build, metrics, still up at 10 s; foreground `InstallService` with a progress notification; screen kept on while shown (`InstallSteps`, tested). |
 | #42 | Comma firmware install without a live stream: host from the address field, the last address or a Wi-Fi search; a `DashKitWatch` (own connection to 62401) checks the restart's `V` / `M` lines. The install token is saved as typed (*Connect to comma* closed the sheet and dropped it). |
