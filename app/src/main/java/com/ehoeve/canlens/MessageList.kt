@@ -599,8 +599,6 @@ fun TimeBar(model: AppModel, modifier: Modifier = Modifier) {
     pending?.let { marker -> MarkerDialog(model, marker) { pending = null } }
     if (showMarkers) MarkerSheet(model) { showMarkers = false }
     var showGuided by remember { mutableStateOf(false) }
-    var showCamera by remember { mutableStateOf(false) }
-    if (showCamera) CameraReader(model) { showCamera = false }
     var showFirmware by remember { mutableStateOf(false) }
     if (showFirmware) FirmwareSheet(model) { showFirmware = false }
     var showComma by remember { mutableStateOf(false) }
@@ -643,8 +641,6 @@ fun TimeBar(model: AppModel, modifier: Modifier = Modifier) {
                     val running = model.guided.running
                     if (running != null) AssistChip(onClick = { model.guided.stop() }, label = { Text("Stop · $running") }, leadingIcon = { Icon(Icons.Default.Close, null, Modifier.size(18.dp)) })
                     else AssistChip(onClick = { showGuided = true }, label = { Text("Guided test") })
-                    // a number on the car's screen, read by the camera as the stream comes in
-                    AssistChip(onClick = { showCamera = true }, label = { Text("Read the screen") })
                     if (model.live.source == LiveSource.DASHKIT) AssistChip(onClick = { showFirmware = true }, label = { Text("Firmware") })
                     if (model.live.source == LiveSource.COMMA) {
                         AssistChip(onClick = { showComma = true }, label = { Text("comma") })

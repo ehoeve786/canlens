@@ -8,8 +8,6 @@ composeBom = "2026.09.00"
 zstd = "1.5.7-29"
 commonsCompress = "1.26.2"
 junit = "4.13.2"
-camera = "1.6.2"
-mlkitText = "19.0.1"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -22,10 +20,6 @@ androidx-compose-material3 = { group = "androidx.compose.material3", name = "mat
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 zstd-jni = { group = "com.github.luben", name = "zstd-jni", version.ref = "zstd" }
-androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camera" }
-androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camera" }
-androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camera" }
-mlkit-text-recognition = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition", version.ref = "mlkitText" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

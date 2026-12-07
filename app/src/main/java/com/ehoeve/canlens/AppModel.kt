@@ -926,9 +926,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** What the number the camera reads off the car's screen is ("range"). */
-    var readingName: String = preferences.getString("readingName", "")!!
-        set(value) { field = value; preferences.edit { putString("readingName", value) } }
+    // left by the camera screen reader ("Read the screen"), which was removed
+    init { preferences.edit { remove("readingName") } }
 
     /** The steps of the user's own guided test, a line each. */
     var customTest: String = preferences.getString("customTest", "")!!
@@ -937,7 +936,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     // ---- markers: in the trace, and in the recording when there is one
 
     /**
-     * [atCursor]: the user's own marker, where the cursor is. Automatic ones (camera readings, guided-test steps) mark
+     * [atCursor]: the user's own marker, where the cursor is. Automatic ones (guided-test steps) mark
      * the newest frame while a stream runs, also when the user moved the cursor away from it.
      */
     fun beginMarker(atCursor: Boolean = false) =
