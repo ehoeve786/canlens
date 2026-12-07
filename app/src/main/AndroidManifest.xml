@@ -49,5 +49,6 @@
             <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/usb_devices" />
         </activity>
         <service android:name=".LiveService" android:foregroundServiceType="connectedDevice|location" android:exported="false" />
+        <service android:name=".InstallService" android:foregroundServiceType="connectedDevice" android:exported="false" />
     </application>
 </manifest>

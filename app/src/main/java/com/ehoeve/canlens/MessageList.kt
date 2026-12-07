@@ -91,6 +91,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ehoeve.canlens.core.Dbc
 import com.ehoeve.canlens.core.EspImage
+import com.ehoeve.canlens.core.InstallSteps
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.mutableLongStateOf
+import kotlinx.coroutines.delay
 import com.ehoeve.canlens.core.FrameStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -159,6 +166,8 @@ fun MessageList(model: AppModel, onFind: () -> Unit, onAuto: () -> Unit, onOpen:
                     if (model.live.recording != null) Pill("REC", RECORDING, Color.White)
                     Spacer(Modifier.width(6.dp))
                     if (live) Pill("LIVE", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                    // a firmware install put away: its progress again
+                    if (model.live.install != null && model.live.installHidden) TextButton(onClick = { model.live.installHidden = false }) { Text(if (model.live.commaInstalling) "Installing" else "Install") }
                     IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Settings") }
                 },
             )
@@ -241,6 +250,7 @@ fun MessageList(model: AppModel, onFind: () -> Unit, onAuto: () -> Unit, onOpen:
     }
     if (showDbcs) DbcSheet(model) { showDbcs = false }
     if (showLive) LiveSheet(model) { showLive = false }
+    if (model.live.install != null && !model.live.installHidden) InstallProgress(model)
     if (showSessions) SessionSheet(model) { showSessions = false }
     if (showSettings) SettingsSheet(model) { showSettings = false }
 }
@@ -408,6 +418,63 @@ private fun LiveSheet(model: AppModel, onClose: () -> Unit) {
 }
 
 private enum class LivePage { SOURCES, COMMA, DASHKIT }
+
+/**
+ * The comma install's steps as they go: each with a spinner, a check or a cross, its detail and time; the upload's bytes,
+ * share and rate as the DashKit took them. Keeps the screen on while shown. Hide puts it away while the install goes
+ * on (its notification still shows it); Close, once it ended, clears it.
+ */
+@Composable
+private fun InstallProgress(model: AppModel) {
+    val snap = model.live.install ?: return
+    val app = model.live.installApp
+    val view = LocalView.current
+    DisposableEffect(view) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(snap.finished) {
+        now = System.currentTimeMillis()
+        while (!snap.finished) { delay(500); now = System.currentTimeMillis() }
+    }
+    val close = { if (snap.finished) model.live.clearInstall() else model.live.hideInstall() }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(when { !snap.finished -> "Installing DashKit firmware"; snap.failed == null -> "DashKit firmware installed"; else -> "Install stopped" }) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (app != null) Hint("${app.project} ${app.version} · built ${app.build}".trim())
+                for (row in snap.rows) {
+                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                            when (row.state) {
+                                InstallSteps.State.ACTIVE -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                InstallSteps.State.DONE -> Icon(Icons.Default.Check, "Done", tint = MaterialTheme.colorScheme.primary)
+                                InstallSteps.State.FAILED -> Icon(Icons.Default.Close, "Failed", tint = MaterialTheme.colorScheme.error)
+                                InstallSteps.State.PENDING -> Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Row {
+                                Text(row.step.title, Modifier.weight(1f), color = if (row.state == InstallSteps.State.PENDING) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                                if (row.state != InstallSteps.State.PENDING) Text("%.1f s".format(row.elapsedMs(now) / 1000.0), fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall,
+                                color = if (row.state == InstallSteps.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (row.step == InstallSteps.Step.UPLOAD && snap.total > 0 && row.state != InstallSteps.State.PENDING) {
+                                LinearProgressIndicator(progress = { snap.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                                Text("${snap.sent / 1024} / ${snap.total / 1024} KiB · ${(snap.fraction * 100).toInt()} % · ${(snap.bytesPerSecond / 1024).toInt()} KiB/s",
+                                    fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                if (snap.failed != null) Text(if (snap.oldFirmwareRuns) "The DashKit still runs its old firmware." else "The DashKit restarted: check which firmware it runs.",
+                    style = MaterialTheme.typography.bodyMedium)
+                else if (!snap.finished) Hint("Goes on with the screen off or the app in the background; its notification shows how far it got.")
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text(if (snap.finished) "Close" else "Hide") } },
+    )
+}
 
 /** A firmware file picked for the comma install: the image and what it says it is, or why it can't go. */
 private class PickedFirmware(val image: ByteArray, val app: EspImage.App?, val problem: String?)
