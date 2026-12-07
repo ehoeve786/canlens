@@ -70,6 +70,40 @@ class InstallStepsTest {
     }
 
     @Test
+    fun theRateStaysWhatItWasOnceAllIsTaken() {
+        steps.start(Step.UPLOAD)
+        steps.uploaded(0, 100_000)
+        now += 1_000
+        steps.uploaded(100_000, 100_000)
+        now += 60_000
+        assertEquals(100_000.0, steps.snapshot().bytesPerSecond, 0.001)
+    }
+
+    @Test
+    fun logLinesGoUnderTheStepThatRuns() {
+        steps.start(Step.CHECK)
+        steps.log("ota: checking")
+        steps.start(Step.RESTART)
+        steps.log("boot: reset reason 3")
+        steps.fail(Step.BUILD, "runs the old build", oldFirmware = true)
+        steps.log("after the end")
+        val s = steps.snapshot()
+        assertEquals(listOf("ota: checking"), s.log(Step.CHECK))
+        assertEquals(listOf("boot: reset reason 3"), s.log(Step.RESTART))
+        assertEquals(listOf("after the end"), s.log(Step.BUILD))
+        assertTrue(s.oldFirmwareRuns)
+    }
+
+    @Test
+    fun theLogKeepsItsLastLines() {
+        steps.start(Step.CHECK)
+        repeat(InstallSteps.LOG_LINES + 5) { steps.log("line $it") }
+        val log = steps.snapshot().log
+        assertEquals(InstallSteps.LOG_LINES, log.size)
+        assertEquals("line 5", log.first().second)
+    }
+
+    @Test
     fun readsByteLines() {
         assertEquals(16_384L to 900_000L, InstallSteps.bytesLine("B 16384 900000"))
         assertNull(InstallSteps.bytesLine("P 10"))

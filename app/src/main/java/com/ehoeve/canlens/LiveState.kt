@@ -265,7 +265,12 @@ class LiveState(
                 when {
                     answer == "O,ok" -> {
                         steps.done(InstallSteps.Step.CHECK, "Image accepted: it restarts into it")
-                        verifyInstall(app, watch.status, steps, update)
+                        verifyInstall(app, watch.status, steps, update, answered = true)
+                    }
+                    // its port went away after the image with no answer: its build line says whether the install took
+                    answer == "O,restarted" -> {
+                        steps.done(InstallSteps.Step.CHECK, "It restarted without answering")
+                        verifyInstall(app, watch.status, steps, update, answered = false)
                     }
                     answer.startsWith("R ") ->
                         if (steps.current() == InstallSteps.Step.ACCEPT) steps.fail(InstallSteps.Step.ACCEPT, "Refused: ${answer.removePrefix("R ")}")
@@ -343,6 +348,7 @@ class LiveState(
                         update()
                     }
                     line == "W" -> { steps.start(InstallSteps.Step.CHECK, "Checking the image it wrote"); update() }
+                    line.startsWith("L ") -> { steps.log(line.removePrefix("L ")); update() }
                 }
             } while (!line.startsWith("O,") && !line.startsWith("R "))
             line
@@ -351,11 +357,21 @@ class LiveState(
     /**
      * After "O,ok" the DashKit restarts into the new slot. Its lines on [status] then say: back (any line), the new build
      * ("V" naming [app]'s build), running (an "M" after that), and still up [STAYS_MS] later (another "M", with no new
-     * "V" in between: a restart would be a crash, and the firmware goes back to the old slot after one).
+     * "V" in between: a restart would be a crash, and the firmware goes back to the old slot after one). [answered]:
+     * it said "O,ok" (else it restarted without a word). Its log lines from here on go under the steps.
      */
-    private fun verifyInstall(app: EspImage.App, status: DashKitStatus, steps: InstallSteps, update: () -> Unit) {
+    private fun verifyInstall(app: EspImage.App, status: DashKitStatus, steps: InstallSteps, update: () -> Unit, answered: Boolean) {
         steps.start(InstallSteps.Step.RESTART, "Waiting for the DashKit to come back")
         update()
+        var seenLog = status.logLines
+        fun pump() {
+            val count = status.logLines
+            val fresh = (count - seenLog).toInt()
+            if (fresh <= 0) return
+            status.log().takeLast(fresh).forEach(steps::log)
+            seenLog = count
+            update()
+        }
         // the old firmware's last lines, from before its restart, still come through for a moment
         Thread.sleep(OLD_LINES_MS)
         val started = System.nanoTime()
@@ -366,6 +382,7 @@ class LiveState(
         var metricsAtBuild = -1L
         var runningAt = 0L
         while (System.nanoTime() < until) {
+            pump()
             if (steps.current() == InstallSteps.Step.RESTART && (status.builds > builds || status.metricsLines > metrics)) {
                 steps.done(InstallSteps.Step.RESTART, "Back after ${seconds()} s")
                 steps.start(InstallSteps.Step.BUILD, "Waiting for its build line")
@@ -374,7 +391,10 @@ class LiveState(
             if (metricsAtBuild < 0 && status.builds > builds) {
                 val said = status.build
                 if (!EspImage.sameBuild(said, app)) {
-                    steps.fail(InstallSteps.Step.BUILD, "It says it runs $said, not ${app.build}: it may have gone back to its old firmware")
+                    pump()
+                    steps.fail(InstallSteps.Step.BUILD,
+                        if (answered) "It says it runs $said, not ${app.build}: it went back to its old firmware"
+                        else "It runs $said, not ${app.build}: the install didn't take", oldFirmware = true)
                     return
                 }
                 steps.done(InstallSteps.Step.BUILD, "Runs $said")
@@ -390,6 +410,7 @@ class LiveState(
             Thread.sleep(250)
         }
         if (runningAt == 0L) {
+            pump()
             val waited = (VERIFY_MS + OLD_LINES_MS) / 1000
             when (steps.current()) {
                 InstallSteps.Step.RESTART -> steps.fail(InstallSteps.Step.RESTART, "Nothing came from the DashKit within $waited s: check it, and dashkitd on the comma")
@@ -404,12 +425,14 @@ class LiveState(
         var metricsAtMark = -1L
         val giveUp = runningAt + (STAYS_MS + STAYS_SLACK_MS) * 1_000_000
         while (System.nanoTime() < giveUp) {
+            pump()
             if (status.builds > buildsRunning) {
                 steps.fail(InstallSteps.Step.STAYS, "It restarted again: should it keep crashing, it goes back to its old firmware")
                 return
             }
             if (metricsAtMark < 0 && System.nanoTime() - runningAt >= STAYS_MS * 1_000_000) metricsAtMark = status.metricsLines
             if (metricsAtMark >= 0 && status.metricsLines > metricsAtMark) {
+                pump()
                 steps.done(InstallSteps.Step.STAYS, "Metrics still coming ${STAYS_MS / 1000} s on: it keeps this firmware")
                 return
             }

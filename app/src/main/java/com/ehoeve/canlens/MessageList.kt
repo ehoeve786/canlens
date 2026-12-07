@@ -459,6 +459,10 @@ private fun InstallProgress(model: AppModel) {
                             }
                             if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall,
                                 color = if (row.state == InstallSteps.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                            // the DashKit's own log while this step ran: the last few lines; Share log has them all
+                            val lines = snap.log(row.step)
+                            if (lines.isNotEmpty()) Text(lines.takeLast(INSTALL_LOG_SHOWN).joinToString("\n"), fontFamily = MONO, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
                             if (row.step == InstallSteps.Step.UPLOAD && snap.total > 0 && row.state != InstallSteps.State.PENDING) {
                                 LinearProgressIndicator(progress = { snap.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                                 Text("${snap.sent / 1024} / ${snap.total / 1024} KiB · ${(snap.fraction * 100).toInt()} % · ${(snap.bytesPerSecond / 1024).toInt()} KiB/s",
@@ -473,7 +477,31 @@ private fun InstallProgress(model: AppModel) {
             }
         },
         confirmButton = { TextButton(onClick = close) { Text(if (snap.finished) "Close" else "Hide") } },
+        dismissButton = {
+            val context = LocalContext.current
+            if (snap.log.isNotEmpty() || snap.finished) TextButton(onClick = {
+                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, installReport(snap, app)), "Share the install log"))
+            }) { Text("Share log") }
+        },
     )
+}
+
+private const val INSTALL_LOG_SHOWN = 8
+
+/** The install as text: the firmware, each step with its state, time and detail, then the DashKit's log by step. */
+private fun installReport(snap: InstallSteps.Snapshot, app: EspImage.App?): String = buildString {
+    if (app != null) appendLine("${app.project} ${app.version}, built ${app.build}".trim())
+    for (row in snap.rows) {
+        val time = if (row.state == InstallSteps.State.PENDING) "" else " (%.1f s)".format(row.elapsedMs(System.currentTimeMillis()) / 1000.0)
+        appendLine("${row.state.name.lowercase()}: ${row.step.title}$time${if (row.detail.isNotEmpty()) " - ${row.detail}" else ""}")
+    }
+    if (snap.total > 0) appendLine("Upload: ${snap.sent} of ${snap.total} bytes, ${(snap.bytesPerSecond / 1024).toInt()} KiB/s")
+    if (snap.failed != null) appendLine(if (snap.oldFirmwareRuns) "The DashKit still runs its old firmware." else "The DashKit restarted: check which firmware it runs.")
+    var step: InstallSteps.Step? = null
+    for ((at, line) in snap.log) {
+        if (at != step) { appendLine(); appendLine("DashKit log, ${at.title}:"); step = at }
+        appendLine(line)
+    }
 }
 
 /** A firmware file picked for the comma install: the image and what it says it is, or why it can't go. */
