@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-07 16:20 Z.
 
-Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `aad5e5e` (#46). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
+Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `aad5e5e` (#46); merged as #47. Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
 **Start here:** read *Current state*, then *TODO*, then *Open questions*. `AGENTS.md` is the code map; this file is the status. Update both after every piece of work, in the same commit.
 
