@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-08 ≈18:00 Z.
+Last updated: 2026-12-08 ≈18:50 Z.
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `51ebac0` (#47). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -12,9 +12,10 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| #56 | not yet | `a97f34c` | **Allow uploads over cellular** (Settings › Recordings upload, off by default). Unmetered Wi-Fi stays the rule until it is on. Then the job may run on any validated network that is not roaming, and a pass binds to validated unmetered Wi-Fi when one is up, otherwise the job's own network. Toggling the switch reschedules the job. A job with no network does not upload. A VPN that is up is kept. |
-| #54 | not yet | — | **Recordings upload in the app** (owner's request 2026-12-08): Settings › Recordings upload, a GitHub token kept encrypted, Wi-Fi only, checked delete, release roll-over, progress bar in Settings and a notification, file size as a setting. See *Recordings storage*. |
-| #53 | not yet | — | Where recordings are kept now (*Recordings storage*). Docs only. |
+| #56 | 2026-12-08 18:03 Z | `499da22` | **Allow uploads over cellular** (Settings › Recordings upload, off by default). Unmetered Wi-Fi stays the rule until it is on. Then the job may run on any validated network that is not roaming, and a pass binds to validated unmetered Wi-Fi when one is up, otherwise the job's own network. Toggling the switch reschedules the job. A job with no network does not upload. A VPN that is up is kept. |
+| #55 | 2026-12-08 17:56 Z | `7ea650e` | **Keep a recording unless its digest and stat still match**: delete only when the asset's `sha256` digest matches the bytes sent and a fresh stat (size, date and generation modified) matches the listing; recordings are MediaStore `IS_PENDING` until closed; a non-`uploaded` asset is replaced only after 30 min; the repo must be private. |
+| #54 | 2026-12-08 17:08 Z | `ec03787` | **Recordings upload in the app** (owner's request 2026-12-08): Settings › Recordings upload, a GitHub token kept encrypted, Wi-Fi only, checked delete, release roll-over, progress bar in Settings and a notification, file size as a setting. See *Recordings storage*. |
+| #53 | 2026-12-08 16:27 Z | `4c3ce0f` | Where recordings are kept now (*Recordings storage*). Docs only. |
 | #52 | 2026-12-08 14:07 Z | `2578d86` | **Three files per recording** (owner's request 2026-12-08 ≈14:00 Z): the CAN log (frames, markers), `comma-log-<time>.log` and `dashkit-log-<time>.log` beside it, plain text, every device line as it came after the phone's local time (`2026-12-08T13:45:01.234-07:00 …`), flushed each batch. Lines used to go into the CAN log as `diag` lines, and copying the DashKit's log view lost lines (it keeps only the newest). The local API's `/list` and `/open` skip the device logs. |
 | #50 | 2026-12-08 03:40 Z | Phone recorded on `0.1.368`; install-latest to-do closed. Docs only. |
 | #49 | 2026-12-08 03:11 Z | `e7d2185` | **Read the screen removed** (owner's decision, 2026-12-07 ≈23:40 Z). Tapping it crashed the release app every time (builds ≤ 334; crashes 2026-12-06 20:01 and 2026-12-07 16:28 MST): `TextRecognition.getClient` in `CameraReader.kt:101` got a null ML Kit component (retraced with build 334's `mapping.txt`). Deleted `CameraReader.kt`, its chip, `readingName` (its preference is cleared on start), the CameraX and ML Kit dependencies and the `CAMERA` permission. Readings typed in the marker box (`range=312`) still work. |
@@ -54,7 +55,8 @@ The rest of #22–#33 is in `AGENTS.md`.
   | `cursor/tesla-layout-corrections-0f22` | **1 commit not on `main`**, 21 behind | "Suggest corrected Tesla layouts for the compressor and rear power" (2026-12-02). Never merged; see *Open questions*. |
 
 **Devices** (comma and DashKit last checked 2026-12-07 ≈02:07 Z; not rechecked since):
-- The owner's phone has CANLens `0.1.368` (`versionName` = `0.1.<build>`), i.e. build 368 = `e7d2185` (#49), installed 2026-12-08 ≈03:2x Z. Read by the coordinating session through PocketPilot; not checked here. It no longer has *Read the screen*, which crashed builds ≤ 351.
+- **2026-12-08 ≈18:45 Z:** the phone runs `versionCode` 405 = `499da22` (#56), read through PocketPilot (`cmd package list packages --show-versioncode`). Build 395 (#54) was installed at ≈17:15 Z before that.
+- Before: the owner's phone had CANLens `0.1.368` (`versionName` = `0.1.<build>`), i.e. build 368 = `e7d2185` (#49), installed 2026-12-08 ≈03:2x Z. Read by the coordinating session through PocketPilot; not checked here. It no longer has *Read the screen*, which crashed builds ≤ 351.
 - The comma runs dashkitd with the #44 protocol, loaded at the 2026-12-07 ≈02:05 Z reboot.
 - The DashKit runs its old build, `V,Dec  3 2026 22:46:48`. The fixed firmware has not been installed.
 - No comma install has succeeded yet.
@@ -72,7 +74,7 @@ Relayed 2026-12-08 ≈16:20 Z by the DashKit firmware session, at the owner's re
 - **Where:** private repo `ehoeve786/canlens-logs`, release tag `recordings`. Each recording file is one asset under its own file name (flat, no folders).
 - **Upload (Termux):** the owner runs `~/canlens_upload.sh` in Termux on the phone. It uploads every `*.zst`, `*.csv`, `*.log` and `*.zip` under `/sdcard/Download/CANLens/{comma,dashkit,merged}` that the release doesn't have yet. The device logs from #52 (`comma-log-*.log`, `dashkit-log-*.log`) match `*.log`, so they go too. A 0-byte file is refused by GitHub (HTTP 400) and stays on the phone. `comma-rlogs/` is not uploaded (owner's choice).
 - **Phone copies:** `~/canlens_verify_delete.sh --delete` deletes each one whose name, size and sha256 match its asset; without `--delete` it is a dry run. So most recordings, including those in *Charging-limit findings*, are now only in the release.
-- **Status (relayed):** 207 files, about 6 GB, uploaded and verified; their phone copies deleted.
+- **Status (relayed, from the Termux script):** 207 files, about 6 GB, uploaded and verified; their phone copies deleted.
 - **Reading them from a cloud session:** attach the repo first (`add_repo` `ehoeve786/canlens-logs`). `gh release download` fails there (it needs GraphQL); use REST: `gh api repos/ehoeve786/canlens-logs/releases/tags/recordings` lists the assets, `gh api -H 'Accept: application/octet-stream' repos/ehoeve786/canlens-logs/releases/assets/<id>` downloads one.
 - **Privacy:** recordings can hold GPS positions and the VIN. Keep the repo private; don't quote those values in commits, PRs or notes.
 - **In the app (built 2026-12-08, needs a build with it on the phone):** Settings › *Recordings upload*. Off until turned on; the GitHub token is entered once, kept encrypted (`SecretStore` `githubToken`), not in backups. Token: a fine-grained PAT for only `canlens-logs`, Contents: Read and write, short expiry. That permission also allows pushes, so the repo stays logs-only. The repo must be private: each pass checks `GET /repos/{repo}` and refuses a public repo, and a 404/403 is reported as the token's scope.
@@ -80,6 +82,10 @@ Relayed 2026-12-08 ≈16:20 Z by the DashKit firmware session, at the owner's re
   - Delete: only after a fresh stat (size, date modified, generation) still matches and the asset's `digest` is the sha256 of the bytes. A file that changed is kept for the next pass. A name already on GitHub is deleted only when the local sha256 matches; a missing or different digest is left on the phone and named in Settings. An asset that is not `uploaded` is replaced only when its `updated_at` is older than 30 minutes; a newer one is left this pass. Whether a file is still being written is checked again just before the upload and just before the delete.
   - Releases: the last `recordings*` release is filled; at 990 assets the next is `recordings-<yyyy-mm>`, then `-b`, `-c`, …
   - The Termux scripts still work beside it (they skip names already uploaded).
+  - **First run, 2026-12-08** (build 405; recordings started 10:20:45–11:05:11 MST, phone time UTC−7): eight files, all now `uploaded` in `recordings` with a `sha256` digest, and deleted from the phone. The release went from 207 to 215 assets.
+    - 18:10:56–18:12:32 Z: `comma-log` and `dashkit-log` of 102045, all three files of 103035, and the CAN logs of 104818 and 110511 (104.9, 104.9 and 32.3 MB CAN logs; about 3 MB/s).
+    - `can-log-comma-2026-12-08-102045.log.zst` (51,002,684 bytes), the pass's first upload at 18:10:43 Z: GitHub kept the full size but left the asset `starter` with no digest. The app kept the phone copy; Settings said "left 1 for the next pass; trying again later" and listed it as waiting. At 18:41:23 Z, once the asset was 30 min old, the app deleted it and sent the file again (`uploaded`, digest set). Why GitHub left it `starter` is not known: the pass's reply was not logged.
+    - Deleting the `starter` asset from a cloud session failed: "Creating, editing, or deleting releases is not permitted for this session type" (HTTP 403). Such a session can read the release but not change it.
   - **Progress:** Settings shows the file being sent (bar, MiB sent of total) and this pass's done / waiting / failed; a notification with a progress bar shows the same while a pass runs (owner's request, relayed and confirmed 2026-12-08).
   - **File size is a setting** (Settings › Recordings: 25 MiB, 100 MiB, or as big as GitHub allows; default 100 MiB). 25 MiB was chosen in #28 so files fit AI-chat attachment limits (owner, relayed 2026-12-08); with the upload, AI sessions can fetch files from the release instead. The default of 100 MiB: about 16 min of a comma drive (12.2k frames/s, 9.2 B/frame measured on `can-log-comma-2026-12-08-061000`). The split at 3/4 of the frame store (what the phone can load) still applies; at the phone's ≈2.75 GiB free that is ≈40 min. Larger files were declined: slower to open, a failed upload restarts the whole file, and a background job gets about 10 min.
 
@@ -201,7 +207,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 8. ~~**Keep the phone on the latest build**~~ **Done 2026-12-08 ≈03:2x Z:** `0.1.368` (#49) installed, read through PocketPilot by the coordinating session. Raised 2026-12-07 ≈16:15 Z. Install the newest `canlens.apk` again before testing any later app change.
 9. **Check the three recording files on a drive** (raised 2026-12-08 ≈14:00 Z, after the build with this change is installed). Owner only.
    - Done when: a recording through the comma has `can-log-comma-<time>.log.zst`, `comma-log-<time>.log` and `dashkit-log-<time>.log` in one folder; the DashKit log has one `mcp251xfd: busN health` line a minute per bus for the whole drive; the CAN log opens in CANLens as before.
-10. **Turn on the recordings upload** (raised 2026-12-08, after the build with it is installed). Owner only: make the fine-grained token, Settings › Recordings upload › token, switch on.
+10. ~~**Turn on the recordings upload**~~ **Done 2026-12-08 ≈18:45 Z:** token saved and upload on (time not logged); the first drive's eight files are in the release and gone from the phone (*Recordings storage* › First run). Raised 2026-12-08 ≈17:10 Z.
    - Done when: after a drive, at home on Wi-Fi, Settings says "uploaded N; deleted N from the phone", the files are assets of the release, and *Waiting* says nothing.
 11. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
    - Done when: each has a `:core` test that fails before the change and passes after it.
