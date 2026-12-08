@@ -71,12 +71,23 @@ object RecordingUpload {
 
     /** GitHub's `digest` is `sha256:<hex>`. Blank or any other form does not match. */
     fun digestMatches(header: String?, sha256: String): Boolean {
-        if (header.isNullOrBlank() || sha256.isEmpty()) return false
-        val mark = "sha256:"
-        return header.length == mark.length + sha256.length &&
-            header.startsWith(mark, ignoreCase = true) &&
-            header.regionMatches(mark.length, sha256, 0, sha256.length, ignoreCase = true)
+        val hex = digestHex(header) ?: return false
+        return sha256.isNotEmpty() && hex.equals(sha256, ignoreCase = true)
     }
+
+    /** The hex of a `sha256:` digest, lowercased, or null when [header] is not one. */
+    fun digestHex(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        val mark = "sha256:"
+        if (!header.startsWith(mark, ignoreCase = true)) return null
+        val hex = header.substring(mark.length)
+        if (hex.isEmpty()) return null
+        return hex.lowercase()
+    }
+
+    /** Settings text for files a pass left unfinished. Each entry is `name (reason)`. */
+    fun skippedStatus(skipped: List<String>) =
+        "left ${skipped.size} for the next pass: ${skipped.take(3).joinToString()}"
 
     /** True when a non-uploaded asset is older than [STALE_ASSET_MS], so no uploader is still sending it. */
     fun stale(asset: Asset, now: Long): Boolean {
@@ -112,8 +123,19 @@ data class Asset(
     val updatedAt: Long? = null,
 )
 
-/** Size and the MediaStore change markers captured together. A difference means the file moved. */
-data class FileStamp(val size: Long, val modified: Long, val generation: Long, val pending: Boolean = false)
+/**
+ * Size and the MediaStore markers captured together.
+ * [sameContent] is what an upload compares. [modified] (`DATE_MODIFIED`) and [generation]
+ * (`GENERATION_MODIFIED`) are kept so a log can show them, and are not a content change: MediaStore
+ * bumps both when it rescans an item. Publishing a recording clears the date and size to force that
+ * scan, and opening the file can start another. The bytes and the size from `fstat` stay put, so a
+ * stamp that required the date and generation to match the listing never matched again: every pass
+ * uploaded, then deleted the new asset, and the phone copy stayed.
+ */
+data class FileStamp(val size: Long, val modified: Long, val generation: Long, val pending: Boolean = false) {
+    /** The bytes are still the listed ones: same size, and not put back to pending. Date and generation are ignored. */
+    fun sameContent(other: FileStamp) = size == other.size && pending == other.pending
+}
 
 /** A file waiting on the phone. [key] is how the phone finds it again (a MediaStore id). */
 data class LocalFile(
@@ -407,13 +429,16 @@ data class UploadResult(
     val stopped: Boolean = false,
     /** Rejected by GitHub (a 422 that is not a duplicate), including files past [RecordingUpload.FILE_ATTEMPTS]. */
     val failed: List<String> = emptyList(),
-    /** Left for the next pass: busy, still changing, or an upload on GitHub that is still in progress. */
+    /** Left for the next pass, each `name (reason)`: busy, changed while checking, upload in progress on GitHub, name taken but not found, not verified. */
     val skipped: List<String> = emptyList(),
 )
 
 /**
- * One pass over the finished files. The phone's copy is deleted only when the file's stat still matches the listing
- * and GitHub's digest matches the bytes. [busy] is read again before each upload and each delete.
+ * One pass over the finished files. The phone's copy is deleted only when a fresh read hashes to the sha256 GitHub
+ * holds and the file is still the listed size and not pending. Date modified and generation are not compared: a
+ * MediaStore rescan bumps them while the bytes stay. A file that is busy, pending, or a different size is left, and
+ * an asset this pass just created is removed so the next pass can send it whole. [busy] is read again before each
+ * upload and each delete.
  */
 class RecordingUploader(
     private val github: GitHubReleases,
@@ -448,9 +473,19 @@ class RecordingUploader(
             if (problem != null) onProgress(UploadProgress(problem, null, 0, 0, finished, waitingLeft(), (shownFailed() + listOfNotNull(current)).distinct()))
             return UploadResult(uploaded, deleted, kept, conflicts, problem, again, stopped, failedNames.toList(), skipped.toList())
         }
-        fun later(name: String) { skipped += name; retryLater = true }
-        /** The listed size and change markers, and not open again. */
-        fun stable(file: LocalFile) = file.name !in busy() && files.stat(file) == file.stamp()
+        fun later(name: String, reason: String) { skipped += "$name ($reason)"; retryLater = true }
+        /**
+         * Why [file] must not be uploaded or deleted, or null when its bytes are still the listed ones.
+         * Busy and pending mean the recorder still has it. A different size (or a file that vanished) means it
+         * changed. Date and generation are not a reason.
+         */
+        fun changing(file: LocalFile): String? {
+            if (file.name in busy()) return "busy"
+            val now = files.stat(file) ?: return "changed while checking"
+            if (now.pending) return "busy"
+            if (!now.sameContent(file.stamp())) return "changed while checking"
+            return null
+        }
 
         try {
             val open = busy()
@@ -478,28 +513,35 @@ class RecordingUploader(
             fun lookup(into: Release, name: String): Asset? =
                 github.assets(into).firstOrNull { it.name == name }?.let { github.asset(it.id) ?: it }
 
+            /** Removes an asset this pass created, so a later pass can send the whole file. */
+            fun dropOwn(file: LocalFile, ownAsset: Asset?) {
+                if (ownAsset == null) return
+                github.deleteAsset(ownAsset.id)
+                held.remove(file.name)
+            }
+
             /**
-             * Deletes the phone's copy, or leaves it when the stat moved or the file is busy again.
-             * [ownAsset] is one this pass just created: it is removed when the file moved, so the next pass can send it whole.
+             * Deletes the phone's copy once [sha] (lowercase hex) is still what a fresh read hashes to.
+             * [ownAsset] is one this pass just created: it is removed when the bytes moved, so the next pass can send it whole.
+             * An asset that was already on GitHub is left in place when the bytes differ (a conflict).
              */
-            fun finishDelete(file: LocalFile, ownAsset: Asset?): Boolean {
-                if (!stable(file)) {
-                    if (ownAsset != null) {
-                        github.deleteAsset(ownAsset.id)
-                        held.remove(file.name)
-                    }
-                    later(file.name)
+            fun finishDelete(file: LocalFile, ownAsset: Asset?, sha: String): Boolean {
+                fun abandon(reason: String): Boolean {
+                    dropOwn(file, ownAsset)
+                    later(file.name, reason)
                     return false
                 }
+                changing(file)?.let { return abandon(it) }
+                val (hex, n) = files.open(file).use { hashStream(it) }
+                if (n != file.size || !hex.equals(sha, ignoreCase = true)) {
+                    if (ownAsset != null) return abandon("changed while checking")
+                    conflicts += file.name
+                    return false
+                }
+                // the read itself can be what a scanner notices; only a new size or a pending flag stops the delete
+                changing(file)?.let { return abandon(it) }
                 val gone = files.delete(file)
-                if (!gone && !stable(file)) {
-                    if (ownAsset != null) {
-                        github.deleteAsset(ownAsset.id)
-                        held.remove(file.name)
-                    }
-                    later(file.name)
-                    return false
-                }
+                if (!gone) changing(file)?.let { return abandon(it) }
                 if (gone) deleted += file.name else kept += file.name
                 finished++
                 attempts.clear(file.name)
@@ -508,11 +550,10 @@ class RecordingUploader(
 
             /** A name GitHub already has as `uploaded`: delete the phone's copy only when the sha256 matches. */
             fun settleUploaded(file: LocalFile, asset: Asset) {
-                if (!stable(file)) { later(file.name); return }
-                if (asset.size != file.size || asset.digest.isNullOrBlank()) { conflicts += file.name; return }
-                val (hex, n) = files.open(file).use { hashStream(it) }
-                if (n != file.size || !RecordingUpload.digestMatches(asset.digest, hex)) { conflicts += file.name; return }
-                finishDelete(file, null)
+                changing(file)?.let { later(file.name, it); return }
+                val sha = RecordingUpload.digestHex(asset.digest)
+                if (asset.size != file.size || sha == null) { conflicts += file.name; return }
+                finishDelete(file, null, sha)
             }
 
             for (file in waiting) {
@@ -520,12 +561,13 @@ class RecordingUploader(
                 current = file.name
                 if (attempts.count(file.name) >= RecordingUpload.FILE_ATTEMPTS) { failedNames += file.name; continue }
                 // again, in case the recorder opened it while an earlier file was going
-                if (!stable(file)) { later(file.name); continue }
+                val why = changing(file)
+                if (why != null) { later(file.name, why); continue }
                 val old = held[file.name]
                 if (old != null && old.state == "uploaded") { settleUploaded(file, old); continue }
                 // a cut-off upload leaves an asset that isn't "uploaded"; a fresh one may still be in flight
                 if (old != null) {
-                    if (!RecordingUpload.stale(old, now())) { later(file.name); continue }
+                    if (!RecordingUpload.stale(old, now())) { later(file.name, "upload in progress on GitHub"); continue }
                     github.deleteAsset(old.id)
                     held.remove(file.name)
                 }
@@ -555,9 +597,9 @@ class RecordingUploader(
                 if (created == null) {
                     val existing = lookup(into, file.name)
                     when {
-                        existing == null -> { later(file.name); continue }
+                        existing == null -> { later(file.name, "name taken but not found"); continue }
                         existing.state == "uploaded" -> { held[file.name] = existing; count++; settleUploaded(file, existing); continue }
-                        !RecordingUpload.stale(existing, now()) -> { held[file.name] = existing; count++; later(file.name); continue }
+                        !RecordingUpload.stale(existing, now()) -> { held[file.name] = existing; count++; later(file.name, "upload in progress on GitHub"); continue }
                         else -> {
                             github.deleteAsset(existing.id)
                             created = try {
@@ -568,7 +610,7 @@ class RecordingUploader(
                                 if (n < RecordingUpload.FILE_ATTEMPTS) retryLater = true
                                 continue
                             }
-                            if (created == null) { later(file.name); continue }
+                            if (created == null) { later(file.name, "name taken but not found"); continue }
                         }
                     }
                 }
@@ -577,11 +619,11 @@ class RecordingUploader(
                 val asset = github.asset(created.id) ?: created
                 if (!RecordingUpload.verified(asset, file.name, file.size, sha)) {
                     held[file.name] = asset
-                    if (asset.state == "uploaded") conflicts += file.name else later(file.name)
+                    if (asset.state == "uploaded") conflicts += file.name else later(file.name, "not verified")
                     continue
                 }
                 held[file.name] = asset
-                if (finishDelete(file, asset)) { uploaded += file.name; progress("Uploaded ${file.name}") } else count--
+                if (finishDelete(file, asset, sha)) { uploaded += file.name; progress("Uploaded ${file.name}") } else count--
             }
             current = null
             progress("Done")

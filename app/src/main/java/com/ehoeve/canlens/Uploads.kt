@@ -269,7 +269,7 @@ object Uploads {
                     if (result.kept.isNotEmpty()) add("kept ${result.kept.size} on the phone (no right to delete: All files access)")
                     if (result.conflicts.isNotEmpty()) add("left ${result.conflicts.size} (size or digest differs): ${result.conflicts.take(3).joinToString()}")
                     if (result.failed.isNotEmpty()) add("failed ${result.failed.size}: ${result.failed.take(3).joinToString()}")
-                    if (result.skipped.isNotEmpty()) add("left ${result.skipped.size} for the next pass")
+                    if (result.skipped.isNotEmpty()) add(RecordingUpload.skippedStatus(result.skipped))
                 }.joinToString("; ")
                 when {
                     result.stopped -> { say(context, (done.ifEmpty { "Nothing sent" }) + "; paused"); return false }
@@ -427,19 +427,30 @@ class MediaStoreFiles(private val context: Context) : UploadFiles {
         val id = file.key.toLongOrNull() ?: return null
         val u = uri(id)
         val size = runCatching { context.contentResolver.openFileDescriptor(u, "r")?.use { it.statSize } }.getOrNull() ?: return null
+        // by name, same as list(): a provider that doesn't return the projection in order would make
+        // IS_PENDING look set (or the date look new) on every stat, and the file would never leave
         val cols = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) arrayOf(
             MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.GENERATION_MODIFIED,
         ) else arrayOf(MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.IS_PENDING)
         val cursor = context.contentResolver.query(u, cols, null, null, null) ?: return null
         return cursor.use { c ->
             if (!c.moveToFirst()) return null
-            FileStamp(size, c.getLong(0), if (c.columnCount > 2) c.getLong(2) else 0L, c.getInt(1) == 1)
+            val modAt = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+            val pendAt = c.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+            val genAt = c.getColumnIndex(MediaStore.MediaColumns.GENERATION_MODIFIED)
+            FileStamp(
+                size,
+                if (modAt >= 0) c.getLong(modAt) else 0L,
+                if (genAt >= 0) c.getLong(genAt) else 0L,
+                pendAt >= 0 && c.getInt(pendAt) == 1,
+            )
         }
     }
 
-    /** Refuses when the file's size or change markers moved since it was listed. */
+    /** Refuses when the size changed or the recorder took the file back. Date and generation are not a change. */
     override fun delete(file: LocalFile): Boolean {
-        if (stat(file) != file.stamp()) return false
+        val now = stat(file) ?: return false
+        if (!now.sameContent(file.stamp())) return false
         return runCatching { context.contentResolver.delete(uri(file.key.toLong()), null, null) > 0 }.getOrDefault(false)
     }
 }
