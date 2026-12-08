@@ -1,8 +1,8 @@
 # Handoff
 
-Last updated: 2026-12-07 16:20 Z.
+Last updated: 2026-12-07 17:47 Z.
 
-Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `aad5e5e` (#46); merged as #47. Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
+Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `51ebac0` (#47). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
 **Start here:** read *Current state*, then *TODO*, then *Open questions*. `AGENTS.md` is the code map; this file is the status. Update both after every piece of work, in the same commit.
 
@@ -13,6 +13,8 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
 | #49 | not yet | — | **Read the screen removed** (owner's decision, 2026-12-07 ≈23:40 Z). Tapping it crashed the release app every time (builds ≤ 334; crashes 2026-12-06 20:01 and 2026-12-07 16:28 MST): `TextRecognition.getClient` in `CameraReader.kt:101` got a null ML Kit component (retraced with build 334's `mapping.txt`). Deleted `CameraReader.kt`, its chip, `readingName` (its preference is cleared on start), the CameraX and ML Kit dependencies and the `CAMERA` permission. Readings typed in the marker box (`range=312`) still work. |
+| #48 | TBD | TBD | CANLENS Bot repo log. 2026-12-07 17:32–17:41 Z recheck: no open PRs; `main` read as `aad5e5e` (#46), build and lint success, publish success (latest APK build 344); no repo change, branch delete, or device access. The owner then asked to record this bot's repo work and when. Fetch at this commit: `main` `51ebac0` (#47), no open PRs, build/lint/publish success, latest APK build 351. #31 and #30 merge times below. Docs only. |
+| #47 | 2026-12-07 16:20 Z | `51ebac0` | Current state, to-do acceptance criteria, and open questions. Docs only. |
 | #46 | 2026-12-07 15:33 Z | `aad5e5e` | This file trimmed to CANLens only (other projects' status removed). Docs only. |
 | #45 | 2026-12-07 01:47 Z | `8085193` | The install steps read the new DashKit firmware's own log (`FirmwareLog`, `:core`): the `fw_update` lines (target slot, verified, where it stopped) fill in the upload and check steps; the boot line (reset reason, running slot, failed slot, build) decides restart and build, and fails the install on a crash or watchdog reset, the written slot marked invalid, or another slot running; `app confirmed valid` ends the last step. The app waits 200 s for dashkitd's answer, since dashkitd now waits 180 s. |
 | #44 | 2026-12-07 01:31 Z | `3640e0e` | Diagnostics after the first real install failed (686 KiB taken, no `O,` line within 60 s, the DashKit came back on its old build). dashkitd waits 180 s, relays the DashKit's log (`L`) and says `O,restarted`; the app shows the log under each step, *Share log*, and freezes the upload rate at the end (it kept falling). |
@@ -25,26 +27,29 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 | #37 | 2026-12-04 15:29 Z | `45f3792` | Bluetooth link steps at logcat WARN (the owner's phone drops INFO lines) and in a 50-step `LinkLog`, shown in the Send sheet and by local API `/ble`. |
 | #36 | 2026-12-04 14:52 Z | `8ce4333` | Bluetooth connect that hung on "Connecting to the DashKit": 15 s timeout naming the step with no answer, discovery after 3 s without an MTU answer, no cache refresh on every connect. Root cause on the phone not confirmed; connecting worked once DashPilot's GATT client was gone. |
 | #35 | 2026-12-04 14:11 Z | `fd2b29a` | Battery drain with the app closed: the Bluetooth link closes when the app leaves the screen (unless a send is running); the live store drops old gaps; the session writer's thread ends. |
+| #31 | 2026-12-02 19:04 Z | `6ab804c` | `/layout` `signed=-` is signed and `signed=+` is unsigned, matching DBC `@1-` / `@1+`. |
+| #30 | 2026-12-02 18:56 Z | `ba60850` | Local API `/layout` to change a loaded signal's start bit, length, byte order, sign, factor, offset. |
 
-Earlier history (#22–#33) is in `AGENTS.md`.
+The rest of #22–#33 is in `AGENTS.md`.
 
 ### Current state
 
-**Repo and releases** (checked 2026-12-07 16:15 Z):
-- `main` is at `aad5e5e` (#46) and builds green. Build 344 of it is on the `latest` release as [`canlens.apk`](https://github.com/ehoeve786/canlens/releases/download/latest/canlens.apk) (published 15:36 Z). The app code is the same as build 334 (#45); #46 changed only this file.
-- No open PRs.
-- Remote branches besides `main`:
+**Repo and releases** (CANLENS Bot recheck 2026-12-07 17:32–17:41 Z; fetched again at this commit):
+- No open PRs at the recheck, and none at this commit.
+- Recheck: `main` at `aad5e5e` (#46). Build and lint success; publish success (latest APK then build 344, published 15:36 Z). No repo change, no branch delete, no device access. The owner then asked to record this bot's repo work and when.
+- Fetch at this commit: `main` is `51ebac0` (#47, merged 16:20 Z). Build, lint, and publish success. Build 351 is on the `latest` release as [`canlens.apk`](https://github.com/ehoeve786/canlens/releases/download/latest/canlens.apk) (asset updated 16:23 Z). #46 and #47 changed only docs, so the app code is still build 334 (`8085193`, #45).
+- Remote branches besides `main` (counts vs `51ebac0`):
 
   | Branch | State | Note |
   |---|---|---|
-  | `ccr-0918968a-xphauy` | = `main` | Working branch of the session that wrote this. |
-  | `ccr-7aab56b4-sitg54` | merged, 1 behind | Branch of #41–#45. Safe to delete. |
-  | `ccr-82b55d4b-k90n1k` | merged, 42 behind | Old (2026-11-29). Safe to delete. |
-  | `ccr-6b4f88f6-s32p8g` | **1 commit not on `main`**, 42 behind | "DBC: read and write signal [min\|max]" (2026-11-29). Never merged; see *Open questions*. |
-  | `cursor/tesla-layout-corrections-0f22` | **1 commit not on `main`**, 20 behind | "Suggest corrected Tesla layouts for the compressor and rear power" (2026-12-02). Never merged; see *Open questions*. |
+  | `ccr-0918968a-xphauy` | = `main` | Branch of #47. |
+  | `ccr-7aab56b4-sitg54` | merged, 2 behind | Branch of #41–#45. Safe to delete. |
+  | `ccr-82b55d4b-k90n1k` | merged, 43 behind | Old (2026-11-29). Safe to delete. |
+  | `ccr-6b4f88f6-s32p8g` | **1 commit not on `main`**, 43 behind | "DBC: read and write signal [min\|max]" (2026-11-29). Never merged; see *Open questions*. |
+  | `cursor/tesla-layout-corrections-0f22` | **1 commit not on `main`**, 21 behind | "Suggest corrected Tesla layouts for the compressor and rear power" (2026-12-02). Never merged; see *Open questions*. |
 
 **Devices** (comma and DashKit last checked 2026-12-07 ≈02:07 Z; not rechecked since):
-- The owner's phone has CANLens `0.1.334` (`versionName` = `0.1.<build>`), i.e. build 334 = `8085193` (#45). Read 2026-12-07 ≈16:15 Z by the coordinating session through PocketPilot; not checked here. Builds 335–344 changed only `AGENTS.md` / `HANDOFF.md`, so the phone already runs the current app code.
+- The owner's phone has CANLens `0.1.334` (`versionName` = `0.1.<build>`), i.e. build 334 = `8085193` (#45). Read 2026-12-07 ≈16:15 Z by the coordinating session through PocketPilot; not checked here. Builds 335–351 changed only `AGENTS.md` / `HANDOFF.md`, so the phone already runs the current app code.
 - The comma runs dashkitd with the #44 protocol, loaded at the 2026-12-07 ≈02:05 Z reboot.
 - The DashKit runs its old build, `V,Dec  3 2026 22:46:48`. The fixed firmware has not been installed.
 - No comma install has succeeded yet.
@@ -170,8 +175,8 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
    - Done when: against a recording with a known charger output, `CP_evseOutputDcCurrent` matches pack current within 2 %, or the signal is marked unreliable in the DBC.
 7. **Fix the stale comment in `build.yml`** (stale since #23, merged 2026-11-30 17:08 Z).
    - Done when: the comment no longer mentions `app/lint-baseline.xml`, CI is green, and the gap is removed from `AGENTS.md`.
-8. **Keep the phone on the latest build** (raised 2026-12-07 ≈16:15 Z; low priority: the phone's 0.1.334 has the same app code as build 344). Owner only: install `canlens.apk` from the `latest` release.
-   - Done when: Settings › Apps › CANLens shows `versionName` ≥ the build in the `latest` release notes (now `0.1.344`). Required before testing any later app change.
+8. **Keep the phone on the latest build** (raised 2026-12-07 ≈16:15 Z; low priority: the phone's 0.1.334 has the same app code as build 351). Owner only: install `canlens.apk` from the `latest` release.
+   - Done when: Settings › Apps › CANLens shows `versionName` ≥ the build in the `latest` release notes (now `0.1.351`). Required before testing any later app change.
 9. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
    - Done when: each has a `:core` test that fails before the change and passes after it.
 
@@ -179,7 +184,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 
 - **dashkitd hardening (TODO 2):** deploy it? A stricter "hold the port 15 s" version was already declined once.
 - **Where dashkitd's source should live (TODO 3):** this repo, DashPilot's, or a repo of its own.
-- **The two unmerged branches:** `ccr-6b4f88f6-s32p8g` (DBC `[min|max]`) and `cursor/tesla-layout-corrections-0f22` (Tesla layout corrections). Revive them as PRs, or delete them?
+- **The two unmerged branches:** `ccr-6b4f88f6-s32p8g` (DBC `[min|max]`) and `cursor/tesla-layout-corrections-0f22` (Tesla layout corrections). #29 closed unmerged 2026-12-02 18:30 Z (suggestion-bundling for compressor/rear power layouts); the branch remains. Revive them as PRs, or delete them?
 - **Delete the merged branches** `ccr-7aab56b4-sitg54` and `ccr-82b55d4b-k90n1k`?
 - **Pause *keep decoding* while the app is off screen?** Left out of #39 because it changes behaviour.
 
