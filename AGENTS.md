@@ -174,7 +174,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 |---|---|
 | [#50](https://github.com/ehoeve786/canlens/pull/50) | `HANDOFF.md`: the owner's phone runs `0.1.368` (#49); the install-latest to-do is done. Docs only. |
 | [#49](https://github.com/ehoeve786/canlens/pull/49) | *Read the screen* removed (owner's call): it crashed the release app on every tap (`TextRecognition.getClient` got a null ML Kit component). `CameraReader.kt`, its chip, `readingName`, CameraX, ML Kit and the `CAMERA` permission are gone; typed readings (`range=312`) stay. |
-| [#48](https://github.com/ehoeve786/canlens/pull/48) | `HANDOFF.md` refreshed with the CANLENS Bot recheck of 2026-12-07 17:32–17:41 Z. Docs only. |
+| [#48](https://github.com/ehoeve786/canlens/pull/48) `2477c1e` | `HANDOFF.md` refreshed with the CANLENS Bot recheck of 2026-12-07 17:32–17:41 Z. Docs only. |
 | [#47](https://github.com/ehoeve786/canlens/pull/47) | `HANDOFF.md` brought current (branches, release, devices, to-do with acceptance criteria, open questions); `AGENTS.md` and `HANDOFF.md` both kept current with every change. Docs only. |
 | [#46](https://github.com/ehoeve786/canlens/pull/46) `aad5e5e` | `HANDOFF.md` trimmed to this repo only. Docs only. |
 | #45 | Install steps read the new firmware's log: `fw_update` lines (slot, verified, stopped) in upload/check; the boot line (reset reason, running slot, failed slot, build) decides restart/build and names why it went back; `app confirmed valid` ends stays (`FirmwareLog`, tested). App waits 200 s for dashkitd's answer (it waits 180 s). |
