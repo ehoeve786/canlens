@@ -247,15 +247,35 @@ class Recorder(
 
     private fun fileName() = "can-log-$source-" + SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date()) + ".log.zst"
 
-    /** Makes [name] in the recording's folder in Downloads. */
+    /** Makes [name] in the recording's folder in Downloads. Pending until [publish], so an upload won't take a half-written file. */
     private fun create(name: String): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             // octet-stream: Android keeps the .zst and .log names instead of adding .txt
             put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CANLens/" + folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         return context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Can't create $name in Downloads")
+    }
+
+    /** The file is complete: the uploader may take it. */
+    private fun publish(uri: Uri) {
+        val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+        context.contentResolver.update(uri, values, null, null)
+    }
+
+    /** Clears pending when the stream is closed, including a close from the writer's own thread. */
+    private inner class StoredWriter(private val uri: Uri, private val out: Writer) : Writer() {
+        private var closed = false
+        override fun write(cbuf: CharArray, off: Int, len: Int) = out.write(cbuf, off, len)
+        override fun flush() = out.flush()
+        override fun close() {
+            if (closed) return
+            closed = true
+            out.close()
+            publish(uri)
+        }
     }
 
     /** [device]'s own log file of this recording, plain text: `<device>-log-<time>.log`, the time of the recording's first file. */
@@ -264,7 +284,7 @@ class Recorder(
         Uploads.opened(name)
         val uri = create(name)
         return try {
-            name to (context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name")).bufferedWriter(Charsets.UTF_8)
+            name to StoredWriter(uri, (context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name")).bufferedWriter(Charsets.UTF_8))
         } catch (e: Exception) {
             runCatching { context.contentResolver.delete(uri, null, null) }
             throw e
@@ -279,7 +299,7 @@ class Recorder(
         val writer = try {
             val counted = CountingStream(context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name"))
             written = counted
-            ZstdOutputStream(counted).bufferedWriter(Charsets.US_ASCII)
+            StoredWriter(uri, ZstdOutputStream(counted).bufferedWriter(Charsets.US_ASCII))
         } catch (e: Exception) {
             // no empty file left behind in Downloads
             runCatching { context.contentResolver.delete(uri, null, null) }

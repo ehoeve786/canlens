@@ -17,6 +17,7 @@ internal sealed class Json {
     val asObj: Obj? get() = this as? Obj
     val asArr: List<Json>? get() = (this as? Arr)?.items
     val asStr: String? get() = (this as? Str)?.value
+    val asBool: Boolean? get() = (this as? Bool)?.value
 
     companion object {
         /** A JSON string literal, quotes included. */

@@ -194,20 +194,21 @@ private fun UploadSettings(model: AppModel) {
     }
     Hint("Over Wi-Fi only, never while a live stream runs. Each file goes as an asset of a release of the repository below " +
         "(${RecordingUpload.FIRST_TAG}, then a new one such as ${RecordingUpload.FIRST_TAG}-2026-12 when one is nearly full), " +
-        "and is deleted from the phone only once GitHub holds it under the same name and size. comma-rlogs/ stays on the phone.")
+        "and is deleted from the phone only once the file still matches what was sent and GitHub's sha256 digest matches it. " +
+        "The repository must be private. comma-rlogs/ stays on the phone.")
     var repo by remember { mutableStateOf(model.uploadRepo) }
     OutlinedTextField(repo, { repo = it; model.changeUploadRepo(it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Repository") },
         placeholder = { Text(RecordingUpload.DEFAULT_REPO) }, isError = repo.isNotBlank() && !RecordingUpload.validRepo(repo.trim()))
     if (model.uploadToken >= 0 && model.hasGitHubToken) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Hint("GitHub token kept on this phone, encrypted, not in backups.", Modifier.weight(1f))
+            Hint("GitHub token kept on this phone, encrypted, not in backups. A fine-grained token for only the logs repository, Contents: Read and write, short expiry. That permission also allows pushes, so keep the repository for logs only.", Modifier.weight(1f))
             TextButton(onClick = { model.setGitHubToken("") }) { Text("Forget it") }
         }
     } else {
         OutlinedTextField(tokenDraft, { tokenDraft = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("GitHub token") },
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         TextButton(enabled = tokenDraft.isNotBlank(), onClick = { model.setGitHubToken(tokenDraft); tokenDraft = "" }) { Text("Save token") }
-        Hint("Best a fine-grained token (GitHub › Settings › Developer settings) for that one repository only, with Contents: Read and write.")
+        Hint("A fine-grained personal access token (GitHub › Settings › Developer settings › Fine-grained tokens) for only the logs repository, with Contents: Read and write, and a short expiry. Contents: Read and write also allows pushes, so keep that repository for logs only. The repository must be private.")
     }
     val p = Uploads.progress
     if (p != null) {
