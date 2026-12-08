@@ -12,7 +12,8 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| #50 | not yet | — | Phone recorded on `0.1.368`; install-latest to-do closed. Docs only. |
+| (this PR) | not yet | — | **Three files per recording** (owner's request 2026-12-08 ≈14:00 Z): the CAN log (frames, markers), `comma-log-<time>.log` and `dashkit-log-<time>.log` beside it, plain text, every device line as it came after the phone's local time (`2026-12-08T13:45:01.234-07:00 …`), flushed each batch. Lines used to go into the CAN log as `diag` lines, and copying the DashKit's log view lost lines (it keeps only the newest). The local API's `/list` and `/open` skip the device logs. |
+| #50 | 2026-12-08 03:40 Z | Phone recorded on `0.1.368`; install-latest to-do closed. Docs only. |
 | #49 | 2026-12-08 03:11 Z | `e7d2185` | **Read the screen removed** (owner's decision, 2026-12-07 ≈23:40 Z). Tapping it crashed the release app every time (builds ≤ 334; crashes 2026-12-06 20:01 and 2026-12-07 16:28 MST): `TextRecognition.getClient` in `CameraReader.kt:101` got a null ML Kit component (retraced with build 334's `mapping.txt`). Deleted `CameraReader.kt`, its chip, `readingName` (its preference is cleared on start), the CameraX and ML Kit dependencies and the `CAMERA` permission. Readings typed in the marker box (`range=312`) still work. |
 | #48 | 2026-12-08 02:54 Z | `2477c1e` | CANLENS Bot repo log. 2026-12-07 17:32–17:41 Z recheck: no open PRs; `main` read as `aad5e5e` (#46), build and lint success, publish success (latest APK build 344); no repo change, branch delete, or device access. The owner then asked to record this bot's repo work and when. Fetch at this commit: `main` `51ebac0` (#47), no open PRs, build/lint/publish success, latest APK build 351. #31 and #30 merge times below. Docs only. |
 | #47 | 2026-12-07 16:20 Z | `51ebac0` | Current state, to-do acceptance criteria, and open questions. Docs only. |
@@ -177,7 +178,9 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 7. **Fix the stale comment in `build.yml`** (stale since #23, merged 2026-11-30 17:08 Z).
    - Done when: the comment no longer mentions `app/lint-baseline.xml`, CI is green, and the gap is removed from `AGENTS.md`.
 8. ~~**Keep the phone on the latest build**~~ **Done 2026-12-08 ≈03:2x Z:** `0.1.368` (#49) installed, read through PocketPilot by the coordinating session. Raised 2026-12-07 ≈16:15 Z. Install the newest `canlens.apk` again before testing any later app change.
-9. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
+9. **Check the three recording files on a drive** (raised 2026-12-08 ≈14:00 Z, after the build with this change is installed). Owner only.
+   - Done when: a recording through the comma has `can-log-comma-<time>.log.zst`, `comma-log-<time>.log` and `dashkit-log-<time>.log` in one folder; the DashKit log has one `mcp251xfd: busN health` line a minute per bus for the whole drive; the CAN log opens in CANLens as before.
+10. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
    - Done when: each has a `:core` test that fails before the change and passes after it.
 
 ### Open questions (waiting on the owner)

@@ -53,6 +53,8 @@ object ApiLogPath {
     fun isLogName(name: String): Boolean {
         val n = name.lowercase()
         if (n.startsWith("api-token")) return false
+        // a recording's device logs (comma-log-*, dashkit-log-*) are text from the devices, not frames
+        if (n.startsWith("comma-log-") || n.startsWith("dashkit-log-")) return false
         if (n.endsWith(".dbc") || n.endsWith(".txt") || n.endsWith(".json")) return false
         return n.endsWith(".log.zst") || n.endsWith(".log.bz2") || n.endsWith(".log.gz") ||
             n.endsWith(".log") || n.endsWith(".rlog") || n.endsWith(".rlog.zst") || n.endsWith(".rlog.bz2") ||
