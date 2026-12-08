@@ -172,6 +172,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| [#53](https://github.com/ehoeve786/canlens/pull/53) | `HANDOFF.md` › *Recordings storage*: recordings are uploaded from the phone to the private repo `ehoeve786/canlens-logs` (release `recordings`) and deleted on the phone; how to fetch them from a cloud session. Docs only. |
 | [#52](https://github.com/ehoeve786/canlens/pull/52) | Three files per recording: the CAN log, `comma-log-<time>.log` and `dashkit-log-<time>.log` (owner's request: lines went missing when copying the DashKit's log view). Every device line as it came, after the phone's time; no more `diag` lines in the CAN log. `appendDeviceLine` (tested); `/list` and `/open` skip the device logs. |
 | [#50](https://github.com/ehoeve786/canlens/pull/50) | `HANDOFF.md`: the owner's phone runs `0.1.368` (#49); the install-latest to-do is done. Docs only. |
 | [#49](https://github.com/ehoeve786/canlens/pull/49) | *Read the screen* removed (owner's call): it crashed the release app on every tap (`TextRecognition.getClient` got a null ML Kit component). `CameraReader.kt`, its chip, `readingName`, CameraX, ML Kit and the `CAMERA` permission are gone; typed readings (`range=312`) stay. |

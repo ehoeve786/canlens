@@ -12,7 +12,8 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| #52 | not yet | — | **Three files per recording** (owner's request 2026-12-08 ≈14:00 Z): the CAN log (frames, markers), `comma-log-<time>.log` and `dashkit-log-<time>.log` beside it, plain text, every device line as it came after the phone's local time (`2026-12-08T13:45:01.234-07:00 …`), flushed each batch. Lines used to go into the CAN log as `diag` lines, and copying the DashKit's log view lost lines (it keeps only the newest). The local API's `/list` and `/open` skip the device logs. |
+| #53 | not yet | — | Where recordings are kept now (*Recordings storage*). Docs only. |
+| #52 | 2026-12-08 14:07 Z | `2578d86` | **Three files per recording** (owner's request 2026-12-08 ≈14:00 Z): the CAN log (frames, markers), `comma-log-<time>.log` and `dashkit-log-<time>.log` beside it, plain text, every device line as it came after the phone's local time (`2026-12-08T13:45:01.234-07:00 …`), flushed each batch. Lines used to go into the CAN log as `diag` lines, and copying the DashKit's log view lost lines (it keeps only the newest). The local API's `/list` and `/open` skip the device logs. |
 | #50 | 2026-12-08 03:40 Z | Phone recorded on `0.1.368`; install-latest to-do closed. Docs only. |
 | #49 | 2026-12-08 03:11 Z | `e7d2185` | **Read the screen removed** (owner's decision, 2026-12-07 ≈23:40 Z). Tapping it crashed the release app every time (builds ≤ 334; crashes 2026-12-06 20:01 and 2026-12-07 16:28 MST): `TextRecognition.getClient` in `CameraReader.kt:101` got a null ML Kit component (retraced with build 334's `mapping.txt`). Deleted `CameraReader.kt`, its chip, `readingName` (its preference is cleared on start), the CameraX and ML Kit dependencies and the `CAMERA` permission. Readings typed in the marker box (`range=312`) still work. |
 | #48 | 2026-12-08 02:54 Z | `2477c1e` | CANLENS Bot repo log. 2026-12-07 17:32–17:41 Z recheck: no open PRs; `main` read as `aad5e5e` (#46), build and lint success, publish success (latest APK build 344); no repo change, branch delete, or device access. The owner then asked to record this bot's repo work and when. Fetch at this commit: `main` `51ebac0` (#47), no open PRs, build/lint/publish success, latest APK build 351. #31 and #30 merge times below. Docs only. |
@@ -62,6 +63,18 @@ The rest of #22–#33 is in `AGENTS.md`.
 - DashKit build: the `diag dashkit V,<build>` lines on `<comma>:62401` (about one a second), or CANLens's live sheet › comma, which shows the DashKit's build while streaming.
 - Car off before any reboot: `/data/params/d/IsOnroad` reads 0.
 
+### Recordings storage (off the phone)
+
+Relayed 2026-12-08 ≈16:20 Z by the DashKit firmware session, at the owner's request; not checked from this repo.
+
+- **Where:** private repo `ehoeve786/canlens-logs`, release tag `recordings`. Each recording file is one asset under its own file name (flat, no folders).
+- **Upload:** the owner runs `~/canlens_upload.sh` in Termux on the phone. It uploads every `*.zst`, `*.csv`, `*.log` and `*.zip` under `/sdcard/Download/CANLens/{comma,dashkit,merged}` that the release doesn't have yet. The device logs from #52 (`comma-log-*.log`, `dashkit-log-*.log`) match `*.log`, so they go too. A 0-byte file is refused by GitHub (HTTP 400) and stays on the phone. `comma-rlogs/` is not uploaded (owner's choice).
+- **Phone copies:** `~/canlens_verify_delete.sh --delete` deletes each one whose name, size and sha256 match its asset; without `--delete` it is a dry run. So most recordings, including those in *Charging-limit findings*, are now only in the release.
+- **Status (relayed):** 207 files, about 6 GB, uploaded and verified; their phone copies deleted.
+- **Reading them from a cloud session:** attach the repo first (`add_repo` `ehoeve786/canlens-logs`). `gh release download` fails there (it needs GraphQL); use REST: `gh api repos/ehoeve786/canlens-logs/releases/tags/recordings` lists the assets, `gh api -H 'Accept: application/octet-stream' repos/ehoeve786/canlens-logs/releases/assets/<id>` downloads one.
+- **Privacy:** recordings can hold GPS positions and the VIN. Keep the repo private; don't quote those values in commits, PRs or notes.
+- **Not built:** CANLens uploading by itself after a recording. Only if the owner asks (it needs a token on the phone and a rule for deleting phone copies).
+
 ### DashKit firmware through the comma: design
 
 The phone never talks to the DashKit's USB port. dashkitd on the comma owns that port (`/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_…-if00`) and the app talks to dashkitd.
@@ -109,7 +122,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 ### Charging-limit findings (Supercharger, 2026-12-06)
 
 - **Source data:**
-  - Recordings, on the phone under `Download/CANLens/comma/`:
+  - Recordings, made under `Download/CANLens/comma/` on the phone; probably now only in the `canlens-logs` release (*Recordings storage*):
     - `can-log-comma-2026-12-06-191317`: 2026-12-07 02:13–02:16 Z, 192 s, 29→34 %, cold-limited.
     - `can-log-comma-2026-12-06-192735`: 2026-12-07 02:27–02:32 Z, 292 s, 54→65 %, includes the moment the cold limit ends.
     - `can-log-comma-2026-12-06-194027`: 2026-12-07 02:40 Z, 9 s, 81 %, "Battery Almost Full".
