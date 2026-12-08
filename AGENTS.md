@@ -182,7 +182,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
-| (open) | *Allow uploads over cellular*, off by default (`UploadRoute`). Unmetered Wi-Fi unless the switch is on; then a validated non-roaming network, with Wi-Fi preferred over cellular. Roaming is excluded. A VPN that is up is kept. |
+| [#56](https://github.com/ehoeve786/canlens/pull/56) | *Allow uploads over cellular*, off by default (`UploadRoute`). Unmetered Wi-Fi unless the switch is on; then a validated non-roaming network, with Wi-Fi preferred over cellular. Roaming is excluded. A VPN that is up is kept. |
 | [#54](https://github.com/ehoeve786/canlens/pull/54) | CANLens uploads finished recordings to the `canlens-logs` release by itself (Wi-Fi only, token in Settings), deletes the phone copy after a checked upload, and starts a new release when one is nearly full. Upload progress in Settings and a notification. Recording file size is a setting (25 / 100 / GitHub limit; default 100 MiB). |
 | [#53](https://github.com/ehoeve786/canlens/pull/53) | `HANDOFF.md` › *Recordings storage*: recordings are uploaded from the phone to the private repo `ehoeve786/canlens-logs` (release `recordings`) and deleted on the phone; how to fetch them from a cloud session. Docs only. |
 | [#52](https://github.com/ehoeve786/canlens/pull/52) | Three files per recording: the CAN log, `comma-log-<time>.log` and `dashkit-log-<time>.log` (owner's request: lines went missing when copying the DashKit's log view). Every device line as it came, after the phone's time; no more `diag` lines in the CAN log. `appendDeviceLine` (tested); `/list` and `/open` skip the device logs. |
