@@ -23,6 +23,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import com.ehoeve.canlens.core.LocalFile
+import com.ehoeve.canlens.core.RecordingUpload
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -151,6 +157,55 @@ fun SettingsSheet(model: AppModel, onClose: () -> Unit) {
                 TextButton(onClick = { model.newApiTokens() }) { Text("Make new tokens") }
                 Hint("New tokens lock out whoever had the old ones; the files in Downloads get the new ones.")
             }
+
+            UploadSettings(model)
         }
     }
+}
+
+/** Uploading finished recordings to a GitHub release ([Uploads]). */
+@Composable
+private fun UploadSettings(model: AppModel) {
+    val context = LocalContext.current
+    var tokenDraft by remember { mutableStateOf("") }
+    var waiting by remember { mutableStateOf<List<LocalFile>?>(null) }
+    // looked at again when the status changes: a file went, or a pass ended
+    LaunchedEffect(model.uploadEnabled, Uploads.status) { waiting = withContext(Dispatchers.IO) { Uploads.waiting(context) } }
+
+    SectionTitle("Recordings upload")
+    Row(Modifier.fillMaxWidth().toggleable(model.uploadEnabled, role = Role.Switch) { model.enableUpload(it) }, verticalAlignment = Alignment.CenterVertically) {
+        Text("Upload finished recordings to GitHub", Modifier.weight(1f))
+        Switch(model.uploadEnabled, null)
+    }
+    Hint("Over Wi-Fi only, never while a live stream runs. Each file goes as an asset of a release of the repository below " +
+        "(${RecordingUpload.FIRST_TAG}, then a new one such as ${RecordingUpload.FIRST_TAG}-2026-12 when one is nearly full), " +
+        "and is deleted from the phone only once GitHub holds it under the same name and size. comma-rlogs/ stays on the phone.")
+    var repo by remember { mutableStateOf(model.uploadRepo) }
+    OutlinedTextField(repo, { repo = it; model.setUploadRepo(it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Repository") },
+        placeholder = { Text(RecordingUpload.DEFAULT_REPO) }, isError = repo.isNotBlank() && !RecordingUpload.validRepo(repo.trim()))
+    if (model.uploadToken >= 0 && model.hasGitHubToken) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Hint("GitHub token kept on this phone, encrypted, not in backups.", Modifier.weight(1f))
+            TextButton(onClick = { model.setGitHubToken("") }) { Text("Forget it") }
+        }
+    } else {
+        OutlinedTextField(tokenDraft, { tokenDraft = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("GitHub token") },
+            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        TextButton(enabled = tokenDraft.isNotBlank(), onClick = { model.setGitHubToken(tokenDraft); tokenDraft = "" }) { Text("Save token") }
+        Hint("Best a fine-grained token (GitHub › Settings › Developer settings) for that one repository only, with Contents: Read and write.")
+    }
+    val status = Uploads.lastStatus(context)
+    if (status.isNotEmpty()) Hint("Last: $status")
+    val list = waiting
+    when {
+        list == null -> { }
+        list.isEmpty() -> Hint("Nothing waiting.")
+        else -> {
+            val mib = list.sumOf { it.size } / (1024.0 * 1024.0)
+            Hint("Waiting: ${list.size} file${if (list.size == 1) "" else "s"}, %.1f MiB".format(java.util.Locale.US, mib))
+            for (f in list.sortedBy { it.relativePath + it.name }.take(5)) Hint("· ${f.name}")
+            if (list.size > 5) Hint("· and ${list.size - 5} more")
+        }
+    }
+    if (model.uploadEnabled) OutlinedButton(onClick = { model.uploadNow() }) { Text("Upload now") }
 }

@@ -189,6 +189,9 @@ class Recorder(
         var writer: Writer? = null
         // each device's log file, made at its first line: a DashKit stream makes no comma log
         val logs = HashMap<String, Writer>()
+        // files being written, which the upload leaves alone until they are closed
+        var canName = firstName
+        val logNames = ArrayList<String>()
         var problem: String? = null
         try {
             writer = open(firstName)
@@ -210,7 +213,7 @@ class Recorder(
                     said = notes.filterValues { it.isNotEmpty() }.map { (device, lines) -> device to lines.toString().also { lines.setLength(0) } }
                 }
                 for ((device, lines) in said) {
-                    val log = logs.getOrPut(device) { openLog(device) }
+                    val log = logs.getOrPut(device) { openLog(device).also { (name, _) -> logNames += name }.second }
                     log.write(lines)
                     // a few lines a second: on the storage at once, so a crash or a flat battery loses none of them
                     log.flush()
@@ -221,7 +224,9 @@ class Recorder(
                 if (roll >= 0 || (!done && (written?.count ?: 0L) >= MAX_FILE_BYTES)) {
                     writer.close()
                     writer = null
-                    writer = open(fileName())
+                    Uploads.closed(context, canName)
+                    canName = fileName()
+                    writer = open(canName)
                     writer.append(text, at, text.length)
                 }
                 if (done) break
@@ -232,6 +237,7 @@ class Recorder(
         } finally {
             runCatching { writer?.close() }
             for (log in logs.values) runCatching { log.close() }
+            for (name in logNames + canName) Uploads.closed(context, name)
         }
         onEnd(problem)
     }
@@ -250,11 +256,12 @@ class Recorder(
     }
 
     /** [device]'s own log file of this recording, plain text: `<device>-log-<time>.log`, the time of the recording's first file. */
-    private fun openLog(device: String): Writer {
+    private fun openLog(device: String): Pair<String, Writer> {
         val name = "$device-log-" + firstName.removePrefix("can-log-$source-").removeSuffix(".log.zst") + ".log"
+        Uploads.opened(name)
         val uri = create(name)
         return try {
-            (context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name")).bufferedWriter(Charsets.UTF_8)
+            name to (context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name")).bufferedWriter(Charsets.UTF_8)
         } catch (e: Exception) {
             runCatching { context.contentResolver.delete(uri, null, null) }
             throw e
@@ -263,6 +270,7 @@ class Recorder(
 
     /** Makes [name] in the recording's folder in Downloads, for the CAN log. */
     private fun open(name: String): Writer {
+        Uploads.opened(name)
         val uri = create(name)
         // zstd as it is written: about a tenth of the size, and the reader takes it as it is, a cut-off end included
         val writer = try {
@@ -288,8 +296,8 @@ class Recorder(
         /** About a quarter second of a busy stream: the writer takes it then, or every [FLUSH_MS]. */
         const val BUFFER_CHARS = 64 * 1024
         const val FLUSH_MS = 200L
-        /** A new file of the recording starts once the current one holds this many compressed bytes (25 MiB). */
-        const val MAX_FILE_BYTES = 25L * 1024 * 1024
+        /** A new file of the recording starts once the current one holds this many compressed bytes (100 MiB, owner's choice 2026-12-08: about 16 min of a comma drive; GitHub resumes no upload, and a background job gets about 10 min). */
+        const val MAX_FILE_BYTES = 100L * 1024 * 1024
     }
 }
 

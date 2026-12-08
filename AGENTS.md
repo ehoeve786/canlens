@@ -17,7 +17,9 @@ Two Gradle modules, JDK 17:
 
 **DashKit firmware through the comma:** the comma's setup page sends (no live stream needed; host from the address field, else `commaAddress`, else `CommaFinder` on the Wi-Fi) an app-only `.bin` to dashkitd’s install port **62402** (`LiveState.flashThroughComma`, `COMMA_INSTALL_PORT`). Protocol: `OTA <size> <sha256> <token>\n`; dashkitd answers `R <why>` (wrong/missing token, size outside 1..0x200000) or `S`, then takes the image, checks sha256 and `0xE9`, pauses its own port writes (`/tmp/dashkit_ota`), runs the firmware’s USB install (`O,<size>`, 512 bytes per `K`), sends `B <bytes> <size>` (what the DashKit took, every 16 KiB and at the end), `P <percent>` (every 5 %), `W` (all written; the DashKit checks it), `L <line>` (the DashKit’s `G` log lines during the install), and relays the final `O,ok` / `O,error …`; waits up to 180 s after the last chunk; `O,restarted` when the port went away after the image with no answer (the build line then tells whether it took). The token is the comma’s `/data/tools/dashkit-ota-token` (mode 600), kept in `SecretStore` as `commaInstallToken` (saved as typed: *Connect to comma* closes the sheet). A `DashKitWatch` (its own `CandumpStream` to 62401, reconnecting, from before the install until the end) collects the DashKit's lines. Steps go to `InstallSteps` (`:core`): find, accept, upload (from `B`), check (from `W`), restart (any new line 1 s after `O,ok`), build (`V` matching `EspImage.sameBuild`, else failed), running (an `M` after that `V`), stays (another `M` 10 s on with no new `V`; the firmware marks the slot valid at 10 s). Newer firmware's own lines (`FirmwareLog`, `:core`) refine this: `fw_update: begin/all … written/verified, next boot/stopped at` fill the upload and check details; its boot line (`boot: reset=N running=… state=… boot=… last_invalid=… V=…`) ends restart, gives the build, and fails the install on a crash/watchdog reset, the written slot marked invalid, or another slot running; `app confirmed valid` ends stays. Firmware without these lines falls back to `V`/`M`. The DashKit’s log goes under the step it came in (`L` lines, then the 62401 feed’s `G` lines after the restart); the dialog shows the last 8 per step and *Share log* sends all of it. A `V` naming another build fails with the old firmware still running. 60 s for restart..running, 25 s for stays. `LiveState.install` holds the snapshot; the progress dialog (Messages screen) keeps the screen on and can be hidden; `InstallService` (foreground, `connectedDevice`, wake lock ≤ 5 min) shows progress in a notification and leaves the result as one. Allowed while driving (owner's call): the comma's `iq_carstate.py` reads the DashKit's frames (via dashkitd's FIFO) only for `dasLanesValid` → lane-change OK, which goes false while they are stale, and for logged raw values. The firmware is unsigned: sha256 is the only integrity check; rollback is the firmware’s (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). dashkitd lives on the comma (`/data/tools/dashkitd.py`), not in this repo.
 
-**Logs:** openpilot `rlog`, candump, DashPilot CSV, Vector ASC, SavvyCAN/Cabana CSV; plain or zstd/bzip2/gzip. Recordings go to `Download/CANLens/<source>/<recording>/`: the CAN log (frames and markers, `can-log-<source>-<time>.log.zst`) and, beside it, one plain-text log per device, `comma-log-<time>.log` and `dashkit-log-<time>.log`, made at that device's first line, each line as it came after the phone's local time with its UTC offset (`appendDeviceLine`, `:core`; written and flushed by the recorder's thread). Older recordings held those lines as `diag` lines in the CAN log (`LogReader` skips them); the local API's `/list` and `/open` skip the device logs (`ApiLogPath.isLogName`); a stream starts its recording at its first frame unless *Record when a stream starts* is off (`LiveState.autoRecord`, on by default); a new file starts in the same folder at 25 MiB compressed (`Recorder`, `Sources.kt`), or earlier when a file would be too big for the phone to load whole.
+**Logs:** openpilot `rlog`, candump, DashPilot CSV, Vector ASC, SavvyCAN/Cabana CSV; plain or zstd/bzip2/gzip. Recordings go to `Download/CANLens/<source>/<recording>/`: the CAN log (frames and markers, `can-log-<source>-<time>.log.zst`) and, beside it, one plain-text log per device, `comma-log-<time>.log` and `dashkit-log-<time>.log`, made at that device's first line, each line as it came after the phone's local time with its UTC offset (`appendDeviceLine`, `:core`; written and flushed by the recorder's thread). Older recordings held those lines as `diag` lines in the CAN log (`LogReader` skips them); the local API's `/list` and `/open` skip the device logs (`ApiLogPath.isLogName`); a stream starts its recording at its first frame unless *Record when a stream starts* is off (`LiveState.autoRecord`, on by default); a new file starts in the same folder at 100 MiB compressed (`Recorder`, `Sources.kt`), or earlier when a file would be too big for the phone to load whole.
+
+**Upload:** with *Upload finished recordings to GitHub* on (Settings › Recordings upload; off by default) and a GitHub token (`SecretStore` `githubToken`; the prefs file is kept out of backup/transfer), each finished file under `Download/CANLens/{comma,dashkit,merged}/` (`.zst`, `.csv`, `.log`, `.zip`; not `comma-rlogs/`, not empty) goes as an asset of the last `recordings*` release of `uploadRepo` (default `ehoeve786/canlens-logs`), the same REST calls as the owner's `~/canlens_upload.sh`. The phone copy is deleted only after the asset is read back with the same name and size, state `uploaded`; a name already there whole is only deleted, one there with another size is left (conflict), a cut-off (`starter`) asset is deleted and sent again. A release with 990 assets is full: the next is `recordings-<yyyy-mm>`, then `-b`, `-c`, … (`RecordingUpload`, `RecordingUploader`, `GitHubReleases` in `:core`, tested). `UploadJob` (JobScheduler; unmetered Wi-Fi, exponential backoff from 60 s, persisted) runs it; files the recorder still writes wait (`Uploads.opened/closed`), and so does everything while a live stream runs. A 401/403/404 is not retried until the token, repo or a new file changes it. Settings shows the last status and what is waiting.
 
 **Decode / naming:** *Decode everything* lays out messages with no DBC entry. *Name the events* and *Fill in the bits* call an ordered chain of AI providers (Settings › Naming). *Check the community DBCs* downloads Tesla community files and offers signals the user’s DBCs lack, if they fit the frames seen (`AutoDecode.fromCommunity`).
 
@@ -69,7 +71,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │       │   ├── EspImage.kt            # DashKit firmware .bin checks, app description, sha256, V-line match
 │       │   ├── InstallSteps.kt        # comma install's steps, states, times, upload bytes/rate
 │       │   ├── FirmwareLog.kt         # DashKit fw_update / boot / confirm log lines, reset names
-│       │   └── Reconnect.kt           # live retry backoff, sweep limit, no-frames stop, sensor rest
+│       │   ├── Reconnect.kt           # live retry backoff, sweep limit, no-frames stop, sensor rest
+│       │   └── Upload.kt              # recordings upload: which files, release roll-over, GitHub REST, checked delete
 │       └── test/
 │           ├── kotlin/com/ehoeve/canlens/core/
 │           │   ├── CoreTest.kt
@@ -85,7 +88,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │           │   ├── EspImageTest.kt
 │           │   ├── InstallStepsTest.kt
 │           │   ├── FirmwareLogTest.kt
-│           │   └── ReconnectTest.kt
+│           │   ├── ReconnectTest.kt
+│           │   └── UploadTest.kt
 │           └── resources/
 │               └── sample.rlog        # fixture for log tests
 │
@@ -119,7 +123,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
         │   ├── DashKitBle.kt          # BLE GATT transmit client
         │   ├── Tx.kt                  # transmit UI (USB or BLE)
         │   ├── Firmware.kt            # DashKit metrics, firmware log, install
-        │   ├── SecretStore.kt         # Keystore-encrypted API keys
+        │   ├── SecretStore.kt         # Keystore-encrypted API keys and the GitHub token
+        │   ├── Uploads.kt             # recordings upload job (JobScheduler, Wi-Fi), MediaStore files, status
         │   ├── PhoneSensors.kt        # phone motion/GPS/etc. as bus 9
         │   ├── OpenpilotBus.kt        # openpilot carState as a reference bus
         │   └── GuidedTest.kt          # hands-free in-car test with repeated markers
@@ -161,7 +166,9 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `app/.../Sources.kt` | USB DashKit I/O, log open, All-files vs MediaStore. |
 | `app/.../SecretStore.kt` | API keys encrypted with Android Keystore; left out of backup/transfer. |
 | `app/.../DbcState.kt` | Loaded DBC files, undo, export. |
-| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`, `MessageShareTest`, `LinkLogTest`, `ReconnectTest`, `EspImageTest`, `InstallStepsTest`, `FirmwareLogTest`. |
+| `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`, `MessageShareTest`, `LinkLogTest`, `ReconnectTest`, `EspImageTest`, `InstallStepsTest`, `FirmwareLogTest`, `UploadTest`. |
+| `core/.../Upload.kt` | Recordings upload: `RecordingUpload.wanted` (folders, endings, no `comma-rlogs/`, names GitHub keeps), `nextTag` / `hasRoom` (1,000-asset releases, 10 spare), `verified`; `GitHubReleases` (REST); `RecordingUploader` (one pass: upload, read back, delete). |
+| `app/.../Uploads.kt` | `Uploads` (schedule, open files, stream pause, status), `MediaStoreFiles`, `UploadJob`. |
 | `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; on `main`, publish `canlens.apk` to the `latest` release (`versionCode` = run number). |
 
 Community DBC URLs (in `SignalState.COMMUNITY`): opendbc `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, joshwardell `Model3CAN.dbc`.
@@ -172,6 +179,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| (this PR) | CANLens uploads finished recordings to the `canlens-logs` release by itself (Wi-Fi only, token in Settings), deletes the phone copy after a checked upload, and starts a new release when one is nearly full. |
 | [#53](https://github.com/ehoeve786/canlens/pull/53) | `HANDOFF.md` › *Recordings storage*: recordings are uploaded from the phone to the private repo `ehoeve786/canlens-logs` (release `recordings`) and deleted on the phone; how to fetch them from a cloud session. Docs only. |
 | [#52](https://github.com/ehoeve786/canlens/pull/52) | Three files per recording: the CAN log, `comma-log-<time>.log` and `dashkit-log-<time>.log` (owner's request: lines went missing when copying the DashKit's log view). Every device line as it came, after the phone's time; no more `diag` lines in the CAN log. `appendDeviceLine` (tested); `/list` and `/open` skip the device logs. |
 | [#50](https://github.com/ehoeve786/canlens/pull/50) | `HANDOFF.md`: the owner's phone runs `0.1.368` (#49); the install-latest to-do is done. Docs only. |

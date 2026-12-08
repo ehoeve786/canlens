@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-08 04:17 Z.
+Last updated: 2026-12-08 ≈17:10 Z.
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `51ebac0` (#47). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -12,6 +12,7 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
+| (next) | not yet | — | **Recordings upload in the app** (owner's request 2026-12-08): Settings › Recordings upload, a GitHub token kept encrypted, Wi-Fi only, checked delete, release roll-over. See *Recordings storage*. |
 | #53 | not yet | — | Where recordings are kept now (*Recordings storage*). Docs only. |
 | #52 | 2026-12-08 14:07 Z | `2578d86` | **Three files per recording** (owner's request 2026-12-08 ≈14:00 Z): the CAN log (frames, markers), `comma-log-<time>.log` and `dashkit-log-<time>.log` beside it, plain text, every device line as it came after the phone's local time (`2026-12-08T13:45:01.234-07:00 …`), flushed each batch. Lines used to go into the CAN log as `diag` lines, and copying the DashKit's log view lost lines (it keeps only the newest). The local API's `/list` and `/open` skip the device logs. |
 | #50 | 2026-12-08 03:40 Z | Phone recorded on `0.1.368`; install-latest to-do closed. Docs only. |
@@ -68,12 +69,17 @@ The rest of #22–#33 is in `AGENTS.md`.
 Relayed 2026-12-08 ≈16:20 Z by the DashKit firmware session, at the owner's request; not checked from this repo.
 
 - **Where:** private repo `ehoeve786/canlens-logs`, release tag `recordings`. Each recording file is one asset under its own file name (flat, no folders).
-- **Upload:** the owner runs `~/canlens_upload.sh` in Termux on the phone. It uploads every `*.zst`, `*.csv`, `*.log` and `*.zip` under `/sdcard/Download/CANLens/{comma,dashkit,merged}` that the release doesn't have yet. The device logs from #52 (`comma-log-*.log`, `dashkit-log-*.log`) match `*.log`, so they go too. A 0-byte file is refused by GitHub (HTTP 400) and stays on the phone. `comma-rlogs/` is not uploaded (owner's choice).
+- **Upload (Termux):** the owner runs `~/canlens_upload.sh` in Termux on the phone. It uploads every `*.zst`, `*.csv`, `*.log` and `*.zip` under `/sdcard/Download/CANLens/{comma,dashkit,merged}` that the release doesn't have yet. The device logs from #52 (`comma-log-*.log`, `dashkit-log-*.log`) match `*.log`, so they go too. A 0-byte file is refused by GitHub (HTTP 400) and stays on the phone. `comma-rlogs/` is not uploaded (owner's choice).
 - **Phone copies:** `~/canlens_verify_delete.sh --delete` deletes each one whose name, size and sha256 match its asset; without `--delete` it is a dry run. So most recordings, including those in *Charging-limit findings*, are now only in the release.
 - **Status (relayed):** 207 files, about 6 GB, uploaded and verified; their phone copies deleted.
 - **Reading them from a cloud session:** attach the repo first (`add_repo` `ehoeve786/canlens-logs`). `gh release download` fails there (it needs GraphQL); use REST: `gh api repos/ehoeve786/canlens-logs/releases/tags/recordings` lists the assets, `gh api -H 'Accept: application/octet-stream' repos/ehoeve786/canlens-logs/releases/assets/<id>` downloads one.
 - **Privacy:** recordings can hold GPS positions and the VIN. Keep the repo private; don't quote those values in commits, PRs or notes.
-- **Not built:** CANLens uploading by itself after a recording. Only if the owner asks (it needs a token on the phone and a rule for deleting phone copies).
+- **In the app (built 2026-12-08, needs a build with it on the phone):** Settings › *Recordings upload*. Off until turned on; the GitHub token is entered once, kept encrypted (`SecretStore` `githubToken`), not in backups. Recommended token: fine-grained, repository access only `canlens-logs`, permission *Contents: Read and write*.
+  - What goes: as the script (same folders and endings, not `comma-rlogs/`, not empty files), once the recorder has closed the file. Uploads wait for unmetered Wi-Fi and while a live stream runs; a failure is retried with backoff from 60 s; a refused token (401/403/404) waits for a change.
+  - Delete: only after the asset is read back from GitHub with the same name and size and state `uploaded`. A file the script uploaded already is just deleted; same name with another size is left on the phone and named in Settings.
+  - Releases: the last `recordings*` release is filled; at 990 assets the next is `recordings-<yyyy-mm>`, then `-b`, `-c`, …
+  - The Termux scripts still work beside it (they skip names already uploaded).
+  - **File size 100 MiB** (owner's choice 2026-12-08, was 25 MiB since #28, which gave no reason): about 16 min of a comma drive (12.2k frames/s, 9.2 B/frame measured on `can-log-comma-2026-12-08-061000`). The split at 3/4 of the frame store (what the phone can load) still applies; at the phone's ≈2.75 GiB free that is ≈40 min. Larger files were declined: slower to open, a failed upload restarts the whole file, and a background job gets about 10 min.
 
 ### DashKit firmware through the comma: design
 
@@ -193,7 +199,9 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 8. ~~**Keep the phone on the latest build**~~ **Done 2026-12-08 ≈03:2x Z:** `0.1.368` (#49) installed, read through PocketPilot by the coordinating session. Raised 2026-12-07 ≈16:15 Z. Install the newest `canlens.apk` again before testing any later app change.
 9. **Check the three recording files on a drive** (raised 2026-12-08 ≈14:00 Z, after the build with this change is installed). Owner only.
    - Done when: a recording through the comma has `can-log-comma-<time>.log.zst`, `comma-log-<time>.log` and `dashkit-log-<time>.log` in one folder; the DashKit log has one `mcp251xfd: busN health` line a minute per bus for the whole drive; the CAN log opens in CANLens as before.
-10. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
+10. **Turn on the recordings upload** (raised 2026-12-08, after the build with it is installed). Owner only: make the fine-grained token, Settings › Recordings upload › token, switch on.
+   - Done when: after a drive, at home on Wi-Fi, Settings says "uploaded N; deleted N from the phone", the files are assets of the release, and *Waiting* says nothing.
+11. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
    - Done when: each has a `:core` test that fails before the change and passes after it.
 
 ### Open questions (waiting on the owner)
