@@ -191,6 +191,32 @@ class AutoDecodeTest {
         assertEquals(listOf("Tabbed", "New"), Dbc.parse(written, "t").messages[256]!!.signals.map { it.name })
     }
 
+    @Test fun signalRangesAreReadAndWrittenBack() {
+        val text = "VERSION \"\"\n\nBO_ 256 A: 8 XXX\n SG_ Speed : 0|16@1+ (0.1,0) [0|500] \"kph\" XXX\n SG_ Flag : 16|1@1+ (1,0) [0|0] \"\" XXX\n\n"
+        val dbc = Dbc.parse(text, "t")
+        val (speed, flag) = dbc.messages[256]!!.signals
+        assertEquals(0.0, speed.min!!, 0.0)
+        assertEquals(500.0, speed.max!!, 0.0)
+        assertNull(flag.min)
+        assertNull(flag.max)
+        assertEquals(text, dbc.write())
+        // a changed message is written anew, ranges included
+        val written = dbc.withSignal(256, "A", 8, Signal("New", 24, 8, true, false, 1.0, 0.0, "", -1, false, -40.5, 215.0)).write()
+        assertEquals(text.trimEnd('\n') + "\n SG_ New : 24|8@1+ (1,0) [-40.5|215] \"\" XXX\n\n", written)
+        assertEquals(listOf(0.0 to 500.0, null to null, -40.5 to 215.0), Dbc.parse(written, "t").messages[256]!!.signals.map { it.min to it.max })
+    }
+
+    @Test fun renameAndLayoutKeepTheRange() {
+        val dbc = Dbc.parse("BO_ 256 A: 8 XXX\n SG_ Speed : 0|16@1+ (0.1,0) [-10|500] \"kph\" XXX\n", "t")
+        val speed = dbc.messages[256]!!.signals.single()
+        val renamed = speed.renamed("VehicleSpeed")
+        assertEquals(-10.0 to 500.0, renamed.min to renamed.max)
+        val moved = SignalLayout.apply(speed, mapOf("start" to "8", "length" to "12"), 8)
+        assertEquals(-10.0 to 500.0, moved.min to moved.max)
+        val rewritten = dbc.withSignal(256, "A", 8, moved).write()
+        assertTrue(rewritten.contains(" SG_ Speed : 8|12@1+ (0.1,0) [-10|500] \"kph\" XXX"))
+    }
+
     @Test fun garbageAndCutRlogsReadWithoutCrashing() {
         val random = java.util.Random(7)
         for (size in listOf(0, 3, 8, 64, 4096)) {

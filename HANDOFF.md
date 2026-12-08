@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-08 ≈18:50 Z.
+Last updated: 2026-12-08 ≈19:20 Z.
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `51ebac0` (#47). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -12,6 +12,8 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
+| (next) | not yet | — | **DBC ranges kept** (owner's call 2026-12-08, after reviewing `ccr-6b4f88f6-s32p8g`): a signal's `[min\|max]` is read, and written back when CANLens rewrites its message (rename, `/layout`, the signal editor, adding a signal). Before, every signal of a rewritten message got `[0\|0]`. Redone on `main`; the old branch can go. |
+| #57 | 2026-12-08 ≈18:50 Z | `df5bfd9` | This file: the first in-app upload run, merge times for #53–#56. Docs only. |
 | #56 | 2026-12-08 18:03 Z | `499da22` | **Allow uploads over cellular** (Settings › Recordings upload, off by default). Unmetered Wi-Fi stays the rule until it is on. Then the job may run on any validated network that is not roaming, and a pass binds to validated unmetered Wi-Fi when one is up, otherwise the job's own network. Toggling the switch reschedules the job. A job with no network does not upload. A VPN that is up is kept. |
 | #55 | 2026-12-08 17:56 Z | `7ea650e` | **Keep a recording unless its digest and stat still match**: delete only when the asset's `sha256` digest matches the bytes sent and a fresh stat (size, date and generation modified) matches the listing; recordings are MediaStore `IS_PENDING` until closed; a non-`uploaded` asset is replaced only after 30 min; the repo must be private. |
 | #54 | 2026-12-08 17:08 Z | `ec03787` | **Recordings upload in the app** (owner's request 2026-12-08): Settings › Recordings upload, a GitHub token kept encrypted, Wi-Fi only, checked delete, release roll-over, progress bar in Settings and a notification, file size as a setting. See *Recordings storage*. |
@@ -44,15 +46,15 @@ The rest of #22–#33 is in `AGENTS.md`.
 - No open PRs at the recheck, and none at this commit.
 - Recheck: `main` at `aad5e5e` (#46). Build and lint success; publish success (latest APK then build 344, published 15:36 Z). No repo change, no branch delete, no device access. The owner then asked to record this bot's repo work and when.
 - Fetch at this commit: `main` is `51ebac0` (#47, merged 16:20 Z). Build, lint, and publish success. Build 351 is on the `latest` release as [`canlens.apk`](https://github.com/ehoeve786/canlens/releases/download/latest/canlens.apk) (asset updated 16:23 Z). #46 and #47 changed only docs, so the app code is still build 334 (`8085193`, #45).
-- Remote branches besides `main` (counts vs `51ebac0`):
+- Remote branches besides `main` (checked 2026-12-08 ≈19:10 Z against `df5bfd9`). All five can be deleted (owner's decision 2026-12-08). A cloud session can't delete branches (HTTP 403 from the API and from `git push --delete`); the owner deletes them on GitHub or with `gh` in Termux.
 
   | Branch | State | Note |
   |---|---|---|
-  | `ccr-0918968a-xphauy` | = `main` | Branch of #47. |
-  | `ccr-7aab56b4-sitg54` | merged, 2 behind | Branch of #41–#45. Safe to delete. |
-  | `ccr-82b55d4b-k90n1k` | merged, 43 behind | Old (2026-11-29). Safe to delete. |
-  | `ccr-6b4f88f6-s32p8g` | **1 commit not on `main`**, 43 behind | "DBC: read and write signal [min\|max]" (2026-11-29). Never merged; see *Open questions*. |
-  | `cursor/tesla-layout-corrections-0f22` | **1 commit not on `main`**, 21 behind | "Suggest corrected Tesla layouts for the compressor and rear power" (2026-12-02). Never merged; see *Open questions*. |
+  | `ccr-0918968a-xphauy` | merged, 4 behind | Branch of #40, #46–#53. |
+  | `ccr-7aab56b4-sitg54` | merged, 12 behind | Branch of #35–#45. |
+  | `ccr-82b55d4b-k90n1k` | merged, 53 behind | Branch of #1, #16. |
+  | `ccr-6b4f88f6-s32p8g` | 1 commit not on `main`, 53 behind | "DBC: read and write signal [min\|max]". Redone on `main` as its own PR (the *(next)* row above); this commit no longer applies cleanly. |
+  | `cursor/tesla-layout-corrections-0f22` | 1 commit not on `main`, 31 behind | PR #29, closed unmerged by the owner 2026-12-02. Not revived (owner's decision 2026-12-08): it hard-coded one car's layouts into the app. The layouts are kept in *Charging-limit findings* › *Layouts from the closed PR #29*. |
 
 **Devices** (comma and DashKit last checked 2026-12-07 ≈02:07 Z; not rechecked since):
 - **2026-12-08 ≈18:45 Z:** the phone runs `versionCode` 405 = `499da22` (#56), read through PocketPilot (`cmd package list packages --show-versioncode`). Build 395 (#54) was installed at ≈17:15 Z before that.
@@ -173,6 +175,23 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
   - 0 W in the taper.
 - **0x27D:** one constant frame for a whole recording, identical on all four buses (`F20A0020B2CCCAAB`, later `EC0A0020B2CCB2AB`). It decodes to nonsense, for example a maximum voltage below the minimum. It is probably not the real CP charge-limits frame; what sends it is unknown.
 - **0x29D `CP_evseOutputDcCurrent`** (joshwardell layout) reads about 0.68× pack current. Its scale or field is probably wrong.
+- **Layouts from the closed PR #29** (branch `cursor/tesla-layout-corrections-0f22`, commit `341d35d`, 2026-12-02; for a 2023 Model Y RWD with a heat pump). They were to be offered as ticked suggestions in the app; the owner closed the PR, and they are kept here to go into the owner's own DBC instead. Not rechecked since.
+  - **Compressor:** the community DBCs have `CMPD_state` on `0x2A8`; on this car it is on **`0x2A7`** (679) with the same layout:
+    ```
+    BO_ 679 CMPD_state: 8 VehicleBus
+     SG_ CMPD_speedRPM : 0|11@1+ (10,0) [0|0] "RPM" XXX
+     SG_ CMPD_speedDuty : 11|10@1+ (0.1,0) [0|0] "%" XXX
+     SG_ CMPD_inputHVPower : 21|11@1+ (10,0) [0|0] "W" XXX
+     SG_ CMPD_inputHVCurrent : 32|9@1+ (0.1,0) [0|0] "A" XXX
+     SG_ CMPD_inputHVVoltage : 41|11@1+ (0.5,0) [0|0] "V" XXX
+     SG_ CMPD_powerLimitActive : 55|1@1+ (1,0) [0|0] "" XXX
+     SG_ CMPD_state : 56|4@1+ (1,0) [0|0] "" XXX
+     SG_ CMPD_wasteHeatState : 60|2@1+ (1,0) [0|0] "" XXX
+     SG_ CMPD_powerLimitTooLowToStart : 62|1@1+ (1,0) [0|0] "" XXX
+     SG_ CMPD_ready : 63|1@1+ (1,0) [0|0] "" XXX
+    ```
+    Bits 52–53 (`CMPD_25huntModeActive` in the community files) are not a signal: always 0.
+  - **Rear motor power on `0x266`** (614): `SG_ RearPower266 : 41|11@1- (0.5,0) [0|0] "kW" XXX`. The community field at bits 0–10 reads garbage. Bit 40 is a live flag, not part of the power. The heat fields in bytes 2–4 were left alone: their meaning on this firmware is unconfirmed.
 
 ### Known bugs and gotchas
 
@@ -225,8 +244,6 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 
 - **dashkitd hardening (TODO 2):** deploy it? A stricter "hold the port 15 s" version was already declined once.
 - **Where dashkitd's source should live (TODO 3):** this repo, DashPilot's, or a repo of its own.
-- **The two unmerged branches:** `ccr-6b4f88f6-s32p8g` (DBC `[min|max]`) and `cursor/tesla-layout-corrections-0f22` (Tesla layout corrections). #29 closed unmerged 2026-12-02 18:30 Z (suggestion-bundling for compressor/rear power layouts); the branch remains. Revive them as PRs, or delete them?
-- **Delete the merged branches** `ccr-7aab56b4-sitg54` and `ccr-82b55d4b-k90n1k`?
 - **Pause *keep decoding* while the app is off screen?** Left out of #39 because it changes behaviour.
 
 ### Build and test
