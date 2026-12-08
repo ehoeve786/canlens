@@ -192,10 +192,16 @@ private fun UploadSettings(model: AppModel) {
         Text("Upload finished recordings to GitHub", Modifier.weight(1f))
         Switch(model.uploadEnabled, null)
     }
-    Hint("Over Wi-Fi only, never while a live stream runs. Each file goes as an asset of a release of the repository below " +
+    Hint((if (model.uploadCellular) "Uses Wi-Fi when it is available, and cellular otherwise (not while roaming). "
+        else "Over Wi-Fi only. ") + "Never while a live stream runs. Each file goes as an asset of a release of the repository below " +
         "(${RecordingUpload.FIRST_TAG}, then a new one such as ${RecordingUpload.FIRST_TAG}-2026-12 when one is nearly full), " +
         "and is deleted from the phone only once the file still matches what was sent and GitHub's sha256 digest matches it. " +
         "The repository must be private. comma-rlogs/ stays on the phone.")
+    Row(Modifier.fillMaxWidth().toggleable(model.uploadCellular, role = Role.Switch) { model.allowCellularUpload(it) }, verticalAlignment = Alignment.CenterVertically) {
+        Text("Allow uploads over cellular", Modifier.weight(1f))
+        Switch(model.uploadCellular, null)
+    }
+    Hint("Recordings are up to 100 MiB each by default and can use a lot of mobile data.")
     var repo by remember { mutableStateOf(model.uploadRepo) }
     OutlinedTextField(repo, { repo = it; model.changeUploadRepo(it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Repository") },
         placeholder = { Text(RecordingUpload.DEFAULT_REPO) }, isError = repo.isNotBlank() && !RecordingUpload.validRepo(repo.trim()))

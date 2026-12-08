@@ -15,9 +15,11 @@ import android.os.SystemClock
 import android.content.ContentUris
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Environment
+import android.os.PersistableBundle
 import android.provider.MediaStore
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -32,21 +34,25 @@ import com.ehoeve.canlens.core.RecordingUpload
 import com.ehoeve.canlens.core.RecordingUploader
 import com.ehoeve.canlens.core.UploadProgress
 import com.ehoeve.canlens.core.UploadFiles
+import com.ehoeve.canlens.core.UploadRoute
 import com.ehoeve.canlens.core.UrlHttp
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.time.YearMonth
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
- * Finished recordings go to a GitHub release ([RecordingUploader]) over Wi-Fi, and the phone's copy is deleted once
- * GitHub holds it whole. A [JobService] does it: Android starts it when an unmetered Wi-Fi network is up, also after the
- * app has gone, and backs off after a failure. Files the recorder still writes ([opened]) wait; so does everything while
- * a live stream runs (the comma's own Wi-Fi may be what the phone is on).
+ * Finished recordings go to a GitHub release ([RecordingUploader]), and the phone's copy is deleted once
+ * GitHub holds it whole. A [JobService] does it when the network rule is met ([UploadRoute]: unmetered Wi-Fi, or,
+ * if the user allowed cellular, any validated network that is not roaming, with Wi-Fi preferred at run time).
+ * It also runs after the app has gone, and backs off after a failure. Files the recorder still writes ([opened])
+ * wait; so does everything while a live stream runs (the comma's own Wi-Fi may be what the phone is on).
  */
 object Uploads {
     const val ENABLED = "uploadEnabled"
@@ -55,6 +61,13 @@ object Uploads {
     private const val STATUS = "uploadStatus"
     internal const val ATTEMPTS = "uploadAttempts"
     const val SPLIT = "recordSplitMiB"
+    /** Allow uploads over cellular. Off: the job stays unmetered Wi-Fi. */
+    const val CELLULAR = "uploadCellular"
+    /** Bumped when [CELLULAR] changes, so a job scheduled for the old rule does not upload. */
+    private const val NET_EPOCH = "uploadNetEpoch"
+    private const val NET_EXTRA = "uploadNet"
+    /** 1 when the job was scheduled with cellular allowed. */
+    private const val NET_CELL = "uploadNetCell"
     private const val JOB_ID = 62_404
     private const val TAG = "CANLensUpload"
     private const val CHANNEL = "upload"
@@ -67,6 +80,12 @@ object Uploads {
     private val busy = HashSet<String>()
     @Volatile var streaming = false
     @Volatile private var running = false
+    /** The exchange under way, so [reschedule] can stop it. */
+    @Volatile private var active: UrlHttp? = null
+    /** So a pass that lost the race with a newer one does not clear [running] or replace that job. */
+    private val passGen = AtomicInteger()
+    private val claimed = ThreadLocal.withInitial { 0 }
+    private val gate = Any()
     /** A file was finished while a pass ran: it looks again before it ends. */
     @Volatile private var again = false
 
@@ -80,7 +99,16 @@ object Uploads {
 
     fun preferences(context: Context): SharedPreferences = context.getSharedPreferences("canlens", Context.MODE_PRIVATE)
     fun enabled(context: Context) = preferences(context).getBoolean(ENABLED, false)
+    fun allowCellular(context: Context) = preferences(context).getBoolean(CELLULAR, UploadRoute.ALLOW_CELLULAR_DEFAULT)
     fun repo(context: Context) = preferences(context).getString(REPO, null)?.takeIf { it.isNotBlank() } ?: RecordingUpload.DEFAULT_REPO
+
+    private fun epoch(context: Context) = preferences(context).getInt(NET_EPOCH, 0)
+
+    /** The job was scheduled for the network rule saved now. An older job must not upload. */
+    fun sameRule(context: Context, params: JobParameters) = sameExtras(context, params.extras)
+
+    private fun sameExtras(context: Context, extras: PersistableBundle) =
+        extras.getInt(NET_EXTRA, 0) == epoch(context) && (extras.getInt(NET_CELL, 0) == 1) == allowCellular(context)
 
     private fun say(context: Context, text: String) {
         val line = SimpleDateFormat("HH:mm", Locale.US).format(Date()) + " " + text
@@ -102,25 +130,90 @@ object Uploads {
 
     fun streamStopped(context: Context) { streaming = false; schedule(context) }
 
-    /** Asks Android to run a pass once Wi-Fi is up. [now]: also when one is already waiting (its backoff starts over). */
+    /** Asks Android to run a pass once the network rule is met. [now]: also when one is already waiting (its backoff starts over). */
     fun schedule(context: Context, now: Boolean = false) {
         if (!enabled(context)) return
         if (running) { again = true; return }
         val jobs = context.getSystemService(JobScheduler::class.java) ?: return
-        if (!now && jobs.getPendingJob(JOB_ID) != null) return
-        // Wi-Fi only, and not one the phone was told is metered (a hotspot)
-        val wifi = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .build()
-        val job = JobInfo.Builder(JOB_ID, ComponentName(context, UploadJob::class.java))
-            .setRequiredNetwork(wifi)
+        val pending = jobs.getPendingJob(JOB_ID)
+        // A pending job for a different cellular switch is replaced. App start heals one that was missed.
+        if (!now && pending != null && sameExtras(context, pending.extras)) return
+        putJob(context)
+    }
+
+    /**
+     * The cellular switch changed. The waiting job is replaced. A pass that is running is stopped
+     * (its job is cancelled by the replace) and does not upload on the old rule.
+     */
+    fun reschedule(context: Context) {
+        if (!enabled(context)) return
+        val stop = synchronized(gate) {
+            preferences(context).edit { putInt(NET_EPOCH, epoch(context) + 1) }
+            running
+        }
+        // JobScheduler is called outside [gate]: cancelling a running job waits for the main thread.
+        if (stop) active?.abort()
+        putJob(context)
+    }
+
+    private fun putJob(context: Context) {
+        if (!enabled(context)) return
+        val jobs = context.getSystemService(JobScheduler::class.java) ?: return
+        runCatching { jobs.schedule(jobInfo(context)) }.onFailure { say(context, "Couldn't schedule the upload: ${it.message}") }
+    }
+
+    private fun jobInfo(context: Context): JobInfo {
+        val extras = PersistableBundle().apply {
+            putInt(NET_EXTRA, epoch(context))
+            putInt(NET_CELL, if (allowCellular(context)) 1 else 0)
+        }
+        return JobInfo.Builder(JOB_ID, ComponentName(context, UploadJob::class.java))
+            .setRequiredNetwork(networkRequest(allowCellular(context)))
+            .setExtras(extras)
             .setBackoffCriteria(60_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
             // still there after a restart of the phone
             .setPersisted(true)
             .build()
-        runCatching { jobs.schedule(job) }.onFailure { say(context, "Couldn't schedule the upload: ${it.message}") }
+    }
+
+    /** [UploadRoute.jobRequest] as an Android request. Wi-Fi only is the request this used to build by hand. */
+    private fun networkRequest(allowCellular: Boolean): NetworkRequest {
+        val rule = UploadRoute.jobRequest(allowCellular)
+        return NetworkRequest.Builder().apply {
+            if (rule.internet) addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            if (rule.validated) addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            if (rule.notMetered) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            if (rule.notRoaming) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+            if (rule.wifiOnly) addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            // The builder already asks for a non-VPN network. Cellular uploads may use a VPN.
+            if (!rule.notVpn) removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        }.build()
+    }
+
+    /**
+     * After [run] returns. A network-rule change completes the old job without asking Android to repeat it,
+     * then schedules the new rule. [running] drops here, under [gate], so [reschedule] cannot miss the pass.
+     * A newer pass (the rule already changed and a job for it is running) is left alone.
+     */
+    fun finishPass(context: Context, params: JobParameters, again: Boolean, stopped: Boolean, finish: (Boolean) -> Unit) {
+        val id = claimed.get()
+        claimed.set(0)
+        val next = synchronized(gate) {
+            val latest = id != 0 && passGen.get() == id
+            if (latest) running = false
+            when {
+                !latest -> 0
+                !sameRule(context, params) -> 1
+                else -> 2
+            }
+        }
+        when (next) {
+            // A newer pass owns the job. Completing this one must not schedule over it.
+            0 -> if (!stopped) finish(false)
+            // Stopped: [reschedule] already replaced the job. Otherwise this pass schedules the new rule.
+            1 -> if (!stopped) { finish(false); putJob(context) }
+            else -> if (!stopped) finish(again)
+        }
     }
 
     fun cancel(context: Context) { context.getSystemService(JobScheduler::class.java)?.cancel(JOB_ID) }
@@ -134,6 +227,8 @@ object Uploads {
 
     /** One pass, on the job's thread. True: try again later (backoff). */
     fun run(context: Context, params: JobParameters, stop: () -> Boolean, onHttp: (UrlHttp) -> Unit): Boolean {
+        claimed.set(passGen.incrementAndGet())
+        running = true
         val token = SecretStore(preferences(context)).get(TOKEN)
         val repo = repo(context)
         when {
@@ -142,18 +237,32 @@ object Uploads {
             !RecordingUpload.validRepo(repo) -> { say(context, "Repository \"$repo\" isn't owner/name"); return false }
             // the end of the stream asks again
             streaming -> { say(context, "Waiting: a live stream is running"); return false }
+            // An old job (the switch changed) must not upload, and must not be retried on its old rule.
+            !sameRule(context, params) -> return false
         }
-        running = true
         try {
+            val connect = connection(context, params)
+            if (!sameRule(context, params)) return false
+            if (connect == null) {
+                say(context, "No suitable network; trying again later")
+                return true
+            }
             while (true) {
+                if (!sameRule(context, params)) return false
                 again = false
-                val http = UrlHttp { url -> (params.network?.openConnection(url) ?: url.openConnection()) as HttpURLConnection }
-                onHttp(http)
-                val uploader = RecordingUploader(
-                    GitHubReleases(repo, token, http), MediaStoreFiles(context),
-                    { YearMonth.now().let { it.year to it.monthValue } }, PrefAttempts(preferences(context)),
-                )
-                val result = uploader.run(busy = { synchronized(busy) { busy.toSet() } }, stop = { stop() || streaming }) { show(context, it) }
+                val http = UrlHttp(connect)
+                active = http
+                val result = try {
+                    onHttp(http)
+                    val uploader = RecordingUploader(
+                        GitHubReleases(repo, token, http), MediaStoreFiles(context),
+                        { YearMonth.now().let { it.year to it.monthValue } }, PrefAttempts(preferences(context)),
+                    )
+                    uploader.run(busy = { synchronized(busy) { busy.toSet() } }, stop = { stop() || streaming || !sameRule(context, params) }) { show(context, it) }
+                } finally {
+                    if (active === http) active = null
+                }
+                if (!sameRule(context, params)) return false
                 val done = buildList {
                     if (result.uploaded.isNotEmpty()) add("uploaded ${result.uploaded.size}")
                     if (result.deleted.isNotEmpty()) add("deleted ${result.deleted.size} from the phone")
@@ -178,10 +287,40 @@ object Uploads {
                 }
             }
         } finally {
-            running = false
+            // [running] stays until [finishPass], so a switch flipped as this returns is not missed
             progress = null
             context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
         }
+    }
+
+    /**
+     * Where this pass's sockets go, or null when none is acceptable (retry later).
+     * A job with no network does not fall back to the process default.
+     */
+    private fun connection(context: Context, params: JobParameters): ((URL) -> HttpURLConnection)? {
+        val job = params.network ?: return null
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val raw = runCatching { cm?.allNetworks }.getOrNull() ?: emptyArray()
+        val seen = raw.mapNotNull { n ->
+            val caps = runCatching { cm?.getNetworkCapabilities(n) }.getOrNull() ?: return@mapNotNull null
+            UploadRoute.Network(
+                id = n.networkHandle,
+                wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                cellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+                roaming = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING),
+            )
+        }
+        val choice = UploadRoute.choose(allowCellular(context), seen, job.networkHandle)
+        val net = when (choice.bind) {
+            UploadRoute.Bind.NONE -> null
+            UploadRoute.Bind.JOB -> job
+            UploadRoute.Bind.NETWORK -> raw.firstOrNull { it.networkHandle == choice.networkId }
+        } ?: return null
+        return { url -> net.openConnection(url) as HttpURLConnection }
     }
 
     /** The pass's progress: for Settings at once, in the notification at most every [REFRESH_MS] unless the file changed. */
@@ -305,7 +444,7 @@ class MediaStoreFiles(private val context: Context) : UploadFiles {
     }
 }
 
-/** Runs [Uploads.run] off the main thread; Android stops it when Wi-Fi goes, and starts it again later. */
+/** Runs [Uploads.run] off the main thread. Android stops it when the network goes, and starts it again later. */
 class UploadJob : JobService() {
     @Volatile private var stopped = false
     @Volatile private var http: UrlHttp? = null
@@ -314,7 +453,9 @@ class UploadJob : JobService() {
         stopped = false
         thread(name = "upload") {
             val again = runCatching { Uploads.run(applicationContext, params, { stopped }) { http = it } }.getOrDefault(true)
-            if (!stopped) jobFinished(params, again)
+            Uploads.finishPass(applicationContext, params, again, stopped) { retry ->
+                if (!stopped) jobFinished(params, retry)
+            }
         }
         return true
     }
@@ -322,7 +463,7 @@ class UploadJob : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         stopped = true
         http?.abort()
-        // Android runs it again when the network is back
-        return true
+        // A job for an old network rule must not be put back. A lost network still retries.
+        return Uploads.sameRule(applicationContext, params)
     }
 }

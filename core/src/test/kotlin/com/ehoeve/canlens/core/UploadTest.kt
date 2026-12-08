@@ -492,6 +492,55 @@ class UploadTest {
         fun bytesFor(size: Int) = ByteArray(size) { ((it * 31) + 7).toByte() }
         fun digestFor(size: Int) = "sha256:" + hashStream(bytesFor(size).inputStream()).first
     }
+
+    /** Runs one pass only when [route] allows it, on the fakes above. */
+    private fun pass(route: UploadRoute.Choice): Pair<FakeGitHub, FakeFiles> {
+        val gh = FakeGitHub().apply { release("recordings") }
+        val files = FakeFiles(file("drive.log.zst"))
+        if (route.uploads) uploader(gh, files).run(emptySet())
+        return gh to files
+    }
+
+    @Test
+    fun cellularOnlyUploadsTheFileWhenAllowed() {
+        val cell = UploadRoute.Network(id = 1, cellular = true, internet = true, validated = true)
+        val route = UploadRoute.choose(allowCellular = true, networks = listOf(cell), jobNetworkId = 1)
+        assertEquals(UploadRoute.Bind.JOB, route.bind)
+        val (gh, files) = pass(route)
+        assertTrue(gh.calls.any { it.startsWith("POST https://uploads.github.com/") })
+        assertTrue(files.files.isEmpty())
+    }
+
+    @Test
+    fun bothNetworksUploadOnTheWifiChoice() {
+        val cell = UploadRoute.Network(id = 1, cellular = true, internet = true, validated = true)
+        val wifi = UploadRoute.Network(id = 2, wifi = true, internet = true, validated = true, unmetered = true)
+        val route = UploadRoute.choose(true, listOf(cell, wifi), jobNetworkId = 1)
+        assertEquals(2L, route.networkId)
+        val (gh, files) = pass(route)
+        assertTrue(gh.calls.any { it.startsWith("POST https://uploads.github.com/") })
+        assertTrue(files.files.isEmpty())
+    }
+
+    @Test
+    fun cellularOnlyDoesNotUploadWhenDisallowed() {
+        val cell = UploadRoute.Network(id = 1, cellular = true, internet = true, validated = true)
+        val route = UploadRoute.choose(allowCellular = false, networks = listOf(cell), jobNetworkId = 1)
+        assertFalse(route.uploads)
+        val (gh, files) = pass(route)
+        assertEquals(emptyList<String>(), gh.calls)
+        assertEquals(listOf("drive.log.zst"), files.files.map { it.name })
+    }
+
+    @Test
+    fun theDefaultRouteDoesNotUploadCellular() {
+        assertFalse(UploadRoute.ALLOW_CELLULAR_DEFAULT)
+        val cell = UploadRoute.Network(id = 1, cellular = true, internet = true, validated = true)
+        val route = UploadRoute.choose(UploadRoute.ALLOW_CELLULAR_DEFAULT, listOf(cell), 1)
+        val (gh, files) = pass(route)
+        assertEquals(emptyList<String>(), gh.calls)
+        assertEquals(1, files.files.size)
+    }
 }
 
 class CopyExactlyTest {
