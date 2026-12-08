@@ -12,7 +12,7 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| (this PR) | not yet | — | Where recordings are kept now (*Recordings storage*). Docs only. |
+| #53 | not yet | — | Where recordings are kept now (*Recordings storage*). Docs only. |
 | #52 | 2026-12-08 14:07 Z | `2578d86` | **Three files per recording** (owner's request 2026-12-08 ≈14:00 Z): the CAN log (frames, markers), `comma-log-<time>.log` and `dashkit-log-<time>.log` beside it, plain text, every device line as it came after the phone's local time (`2026-12-08T13:45:01.234-07:00 …`), flushed each batch. Lines used to go into the CAN log as `diag` lines, and copying the DashKit's log view lost lines (it keeps only the newest). The local API's `/list` and `/open` skip the device logs. |
 | #50 | 2026-12-08 03:40 Z | Phone recorded on `0.1.368`; install-latest to-do closed. Docs only. |
 | #49 | 2026-12-08 03:11 Z | `e7d2185` | **Read the screen removed** (owner's decision, 2026-12-07 ≈23:40 Z). Tapping it crashed the release app every time (builds ≤ 334; crashes 2026-12-06 20:01 and 2026-12-07 16:28 MST): `TextRecognition.getClient` in `CameraReader.kt:101` got a null ML Kit component (retraced with build 334's `mapping.txt`). Deleted `CameraReader.kt`, its chip, `readingName` (its preference is cleared on start), the CameraX and ML Kit dependencies and the `CAMERA` permission. Readings typed in the marker box (`range=312`) still work. |
