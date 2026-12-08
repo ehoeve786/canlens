@@ -32,6 +32,9 @@ class ApiLogPathTest {
         assertTrue(ApiLogPath.isLogName("rlog.bz2"))
         assertTrue(ApiLogPath.isListedRelative("comma/rec/a.log.zst"))
         assertFalse(ApiLogPath.isListedRelative("dbc/car.dbc"))
+        // the device logs beside a recording are not CAN logs
+        assertFalse(ApiLogPath.isListedRelative("comma/can-log-comma-2026-12-08-134501/comma-log-2026-12-08-134501.log"))
+        assertFalse(ApiLogPath.isLogName("dashkit-log-2026-12-08-134501.log"))
         assertFalse(ApiLogPath.isLogName("api-token.txt"))
         assertFalse(ApiLogPath.isLogName("api-token-write.txt"))
     }

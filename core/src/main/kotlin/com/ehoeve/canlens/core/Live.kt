@@ -9,6 +9,10 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -268,9 +272,18 @@ fun StringBuilder.appendMarker(timeMicros: Long, note: String) {
     append(MARKER_PREFIX).appendSeconds(timeMicros).append(") ").append(note.replace('\n', ' ').replace('\r', ' ')).append('\n')
 }
 
-/** Appends what a device said of itself ([source]: "comma", "dashkit") at [timeMicros]; [LogReader] skips such "diag" lines. */
-fun StringBuilder.appendNote(timeMicros: Long, source: String, text: String) {
-    append('(').appendSeconds(timeMicros).append(") diag ").append(source).append(' ').append(text.replace('\n', ' ').replace('\r', ' ')).append('\n')
+/** The time stamp of a device log line: the phone's local time to the millisecond, with its offset from UTC. */
+private val DEVICE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.ROOT)
+
+/**
+ * Appends one line of a device's own log file (the comma's or the DashKit's, beside a recording): the time it came,
+ * at [epochMillis] in [zone], then the line as it came, on one line. Older recordings held these as `diag` lines
+ * in the CAN log, which [LogReader] skips.
+ */
+fun StringBuilder.appendDeviceLine(epochMillis: Long, zone: ZoneId, text: String): StringBuilder {
+    append(DEVICE_TIME.format(Instant.ofEpochMilli(epochMillis).atZone(zone))).append(' ')
+    for (c in text) append(if (c == '\n' || c == '\r') ' ' else c)
+    return append('\n')
 }
 
 /** Appends one frame in candump's log format, the one DashPilot records and [LogReader] reads back; over 8 bytes, CAN FD's `id##<flags><data>`. */

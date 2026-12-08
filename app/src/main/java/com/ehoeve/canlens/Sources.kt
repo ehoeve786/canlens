@@ -24,7 +24,7 @@ import com.ehoeve.canlens.core.DeviceClock
 import com.ehoeve.canlens.core.FrameSink
 import com.ehoeve.canlens.core.appendCandump
 import com.ehoeve.canlens.core.appendMarker
-import com.ehoeve.canlens.core.appendNote
+import com.ehoeve.canlens.core.appendDeviceLine
 import com.github.luben.zstd.ZstdInputStream
 import com.github.luben.zstd.ZstdOutputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
@@ -107,7 +107,9 @@ class Clock {
 /**
  * Writes a live stream to `Download/CANLens/<source>/<recording>/can-log-<source>-<time>.log.zst` (source: comma or dashkit)
  * in candump format, zstd-compressed, stamped with the phone's clock. [folder] (`<source>/<recording>`) holds all of a
- * recording's files; `<recording>` is named after its first file, [firstName].
+ * recording's files; `<recording>` is named after its first file, [firstName]. What the devices say of themselves goes
+ * to a plain-text file per device beside it, `comma-log-<time>.log` and `dashkit-log-<time>.log` ([note]), made at
+ * that device's first line: each line as it came, after the phone's time.
  *
  * The stream only appends lines to a buffer in memory: a thread of the recorder's own makes the files, compresses and
  * writes, so neither the stream (which holds the store's lock while it calls [write]) nor the screen waits on storage.
@@ -132,6 +134,10 @@ class Recorder(
     private var rollAt = -1
     private var closed = false
     @Volatile private var failed = false
+    /** Device log lines not written yet, by device ([note]). */
+    private val notes = LinkedHashMap<String, StringBuilder>()
+    /** The phone's time zone when the recording began: every line of its device logs carries that offset. */
+    private val zone = java.time.ZoneId.systemDefault()
     /** Compressed bytes that have reached the current file. Touched only on the writer thread, so set up before it starts. */
     private var written: CountingStream? = null
 
@@ -143,8 +149,18 @@ class Recorder(
     /** Adds a note at [timeMicros] (from [now]); it is read back as a marker when the log is opened. */
     fun marker(timeMicros: Long, note: String) = add { it.appendMarker(timeMicros, note) }
 
-    /** What a device said of itself (stats, log lines), at the time it came. */
-    fun note(source: String, text: String) = add { it.appendNote(clock.micros(), source, text) }
+    /** What a device ("comma", "dashkit") said of itself (stats, log lines), at the time it came: into that device's log file. */
+    fun note(source: String, text: String) {
+        synchronized(lock) {
+            if (closed || failed) return
+            val idle = idle()
+            notes.getOrPut(source) { StringBuilder() }.appendDeviceLine(clock.micros() / 1000, zone, text)
+            if (idle) lock.notify()
+        }
+    }
+
+    /** Nothing waits to be written. Under [lock]. */
+    private fun idle() = pending.isEmpty() && notes.values.all { it.isEmpty() }
 
     /** A failed write (storage full) ends the recording; it never disturbs the stream. */
     fun write(bus: Int, id: Int, data: ByteArray, offset: Int, length: Int) = add { it.appendCandump(clock.micros(), bus, id, data, offset, length) }
@@ -152,7 +168,7 @@ class Recorder(
     private inline fun add(line: (StringBuilder) -> Unit) {
         synchronized(lock) {
             if (closed || failed) return
-            val idle = pending.isEmpty()
+            val idle = idle()
             line(pending)
             // the writer sleeps while there is nothing to write: the first line wakes it, a full buffer hurries it
             if (idle || pending.length >= BUFFER_CHARS) lock.notify()
@@ -171,6 +187,8 @@ class Recorder(
 
     private fun writeAll() {
         var writer: Writer? = null
+        // each device's log file, made at its first line: a DashKit stream makes no comma log
+        val logs = HashMap<String, Writer>()
         var problem: String? = null
         try {
             writer = open(firstName)
@@ -178,8 +196,9 @@ class Recorder(
                 val text: StringBuilder
                 val roll: Int
                 val done: Boolean
+                val said: List<Pair<String, String>>
                 synchronized(lock) {
-                    if (!closed && rollAt < 0 && pending.isEmpty()) lock.wait()
+                    if (!closed && rollAt < 0 && idle()) lock.wait()
                     // then a moment more, so lines go to the file in batches
                     if (!closed && rollAt < 0 && pending.length < BUFFER_CHARS) lock.wait(FLUSH_MS)
                     text = pending
@@ -188,6 +207,13 @@ class Recorder(
                     roll = rollAt
                     rollAt = -1
                     done = closed
+                    said = notes.filterValues { it.isNotEmpty() }.map { (device, lines) -> device to lines.toString().also { lines.setLength(0) } }
+                }
+                for ((device, lines) in said) {
+                    val log = logs.getOrPut(device) { openLog(device) }
+                    log.write(lines)
+                    // a few lines a second: on the storage at once, so a crash or a flat battery loses none of them
+                    log.flush()
                 }
                 // a size split ends the file after whole batches, so every line lands in exactly one file
                 val at = if (roll >= 0) roll else text.length
@@ -205,6 +231,7 @@ class Recorder(
             problem = e.message ?: e.javaClass.simpleName
         } finally {
             runCatching { writer?.close() }
+            for (log in logs.values) runCatching { log.close() }
         }
         onEnd(problem)
     }
@@ -212,14 +239,31 @@ class Recorder(
     private fun fileName() = "can-log-$source-" + SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date()) + ".log.zst"
 
     /** Makes [name] in the recording's folder in Downloads. */
-    private fun open(name: String): Writer {
+    private fun create(name: String): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
-            // octet-stream: Android keeps the .zst name instead of adding .txt
+            // octet-stream: Android keeps the .zst and .log names instead of adding .txt
             put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CANLens/" + folder)
         }
-        val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Can't create $name in Downloads")
+        return context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Can't create $name in Downloads")
+    }
+
+    /** [device]'s own log file of this recording, plain text: `<device>-log-<time>.log`, the time of the recording's first file. */
+    private fun openLog(device: String): Writer {
+        val name = "$device-log-" + firstName.removePrefix("can-log-$source-").removeSuffix(".log.zst") + ".log"
+        val uri = create(name)
+        return try {
+            (context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name")).bufferedWriter(Charsets.UTF_8)
+        } catch (e: Exception) {
+            runCatching { context.contentResolver.delete(uri, null, null) }
+            throw e
+        }
+    }
+
+    /** Makes [name] in the recording's folder in Downloads, for the CAN log. */
+    private fun open(name: String): Writer {
+        val uri = create(name)
         // zstd as it is written: about a tenth of the size, and the reader takes it as it is, a cut-off end included
         val writer = try {
             val counted = CountingStream(context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name"))

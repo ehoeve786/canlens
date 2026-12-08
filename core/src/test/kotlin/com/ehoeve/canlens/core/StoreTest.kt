@@ -127,6 +127,14 @@ class StoreTest {
         assertEquals("1.500000", StringBuilder().appendSeconds(1_500_000).toString())
     }
 
+    @Test fun deviceLogLinesCarryLocalTimeAndStayOneLine() {
+        // 2026-12-08 20:45:01.234 UTC is 13:45:01.234 in Phoenix (UTC-7, no daylight saving)
+        val at = java.time.Instant.parse("2026-12-08T20:45:01.234Z").toEpochMilli()
+        val text = StringBuilder().appendDeviceLine(at, java.time.ZoneId.of("America/Phoenix"), "G,I (49765164) sport_kd: START\r\nmore").toString()
+        assertEquals("2026-12-08T13:45:01.234-07:00 G,I (49765164) sport_kd: START  more\n", text)
+        assertEquals("2026-12-08T20:45:01.234Z M,1\n", StringBuilder().appendDeviceLine(at, java.time.ZoneOffset.UTC, "M,1").toString())
+    }
+
     @Test fun canFdFramesSurviveWritingAndReading() {
         val fd = ByteArray(12) { (it * 17).toByte() }
         val written = StringBuilder().apply { appendCandump(2_000_000, 1, 0x18DAF110, fd, 0, fd.size); appendCandump(3_000_000, 1, 0x118, fd, 0, 8) }.toString()
