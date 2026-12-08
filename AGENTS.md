@@ -182,7 +182,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
-| (this PR) | DBC signal ranges `[min\|max]` are read and written back when a message is rewritten (rename, `/layout`, editor, new signal); before, they became `[0\|0]`. Redone from the unmerged `ccr-6b4f88f6-s32p8g`. |
+| [#58](https://github.com/ehoeve786/canlens/pull/58) | DBC signal ranges `[min\|max]` are read and written back when a message is rewritten (rename, `/layout`, editor, new signal); before, they became `[0\|0]`. Redone from the unmerged `ccr-6b4f88f6-s32p8g` (deleted). |
 | [#56](https://github.com/ehoeve786/canlens/pull/56) | *Allow uploads over cellular*, off by default (`UploadRoute`). Unmetered Wi-Fi unless the switch is on; then a validated non-roaming network, with Wi-Fi preferred over cellular. Roaming is excluded. A VPN that is up is kept. |
 | [#55](https://github.com/ehoeve786/canlens/pull/55) | Keep a recording unless its digest and stat still match: `sha256` digest check, fresh stat before delete, `IS_PENDING` while recording, stale `starter` assets replaced after 30 min, private repo required. |
 | [#54](https://github.com/ehoeve786/canlens/pull/54) | CANLens uploads finished recordings to the `canlens-logs` release by itself (Wi-Fi only, token in Settings), deletes the phone copy after a checked upload, and starts a new release when one is nearly full. Upload progress in Settings and a notification. Recording file size is a setting (25 / 100 / GitHub limit; default 100 MiB). |

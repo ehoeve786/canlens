@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-08 ≈19:20 Z.
+Last updated: 2026-12-08 ≈19:15 Z.
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `51ebac0` (#47). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -12,7 +12,7 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| (next) | not yet | — | **DBC ranges kept** (owner's call 2026-12-08, after reviewing `ccr-6b4f88f6-s32p8g`): a signal's `[min\|max]` is read, and written back when CANLens rewrites its message (rename, `/layout`, the signal editor, adding a signal). Before, every signal of a rewritten message got `[0\|0]`. Redone on `main`; the old branch can go. |
+| #58 | 2026-12-08 19:01 Z | `a65517a` | **DBC ranges kept** (owner's call 2026-12-08, after reviewing `ccr-6b4f88f6-s32p8g`): a signal's `[min\|max]` is read, and written back when CANLens rewrites its message (rename, `/layout`, the signal editor, adding a signal). Before, every signal of a rewritten message got `[0\|0]`. Redone on `main`; the old branch is deleted. |
 | #57 | 2026-12-08 ≈18:50 Z | `df5bfd9` | This file: the first in-app upload run, merge times for #53–#56. Docs only. |
 | #56 | 2026-12-08 18:03 Z | `499da22` | **Allow uploads over cellular** (Settings › Recordings upload, off by default). Unmetered Wi-Fi stays the rule until it is on. Then the job may run on any validated network that is not roaming, and a pass binds to validated unmetered Wi-Fi when one is up, otherwise the job's own network. Toggling the switch reschedules the job. A job with no network does not upload. A VPN that is up is kept. |
 | #55 | 2026-12-08 17:56 Z | `7ea650e` | **Keep a recording unless its digest and stat still match**: delete only when the asset's `sha256` digest matches the bytes sent and a fresh stat (size, date and generation modified) matches the listing; recordings are MediaStore `IS_PENDING` until closed; a non-`uploaded` asset is replaced only after 30 min; the repo must be private. |
@@ -46,15 +46,7 @@ The rest of #22–#33 is in `AGENTS.md`.
 - No open PRs at the recheck, and none at this commit.
 - Recheck: `main` at `aad5e5e` (#46). Build and lint success; publish success (latest APK then build 344, published 15:36 Z). No repo change, no branch delete, no device access. The owner then asked to record this bot's repo work and when.
 - Fetch at this commit: `main` is `51ebac0` (#47, merged 16:20 Z). Build, lint, and publish success. Build 351 is on the `latest` release as [`canlens.apk`](https://github.com/ehoeve786/canlens/releases/download/latest/canlens.apk) (asset updated 16:23 Z). #46 and #47 changed only docs, so the app code is still build 334 (`8085193`, #45).
-- Remote branches besides `main` (checked 2026-12-08 ≈19:10 Z against `df5bfd9`). All five can be deleted (owner's decision 2026-12-08). A cloud session can't delete branches (HTTP 403 from the API and from `git push --delete`); the owner deletes them on GitHub or with `gh` in Termux.
-
-  | Branch | State | Note |
-  |---|---|---|
-  | `ccr-0918968a-xphauy` | merged, 4 behind | Branch of #40, #46–#53. |
-  | `ccr-7aab56b4-sitg54` | merged, 12 behind | Branch of #35–#45. |
-  | `ccr-82b55d4b-k90n1k` | merged, 53 behind | Branch of #1, #16. |
-  | `ccr-6b4f88f6-s32p8g` | 1 commit not on `main`, 53 behind | "DBC: read and write signal [min\|max]". Redone on `main` as its own PR (the *(next)* row above); this commit no longer applies cleanly. |
-  | `cursor/tesla-layout-corrections-0f22` | 1 commit not on `main`, 31 behind | PR #29, closed unmerged by the owner 2026-12-02. Not revived (owner's decision 2026-12-08): it hard-coded one car's layouts into the app. The layouts are kept in *Charging-limit findings* › *Layouts from the closed PR #29*. |
+- Remote branches: only `main` (checked 2026-12-08 ≈19:15 Z). The owner deleted the other five that day: the merged `ccr-0918968a-xphauy`, `ccr-7aab56b4-sitg54` and `ccr-82b55d4b-k90n1k`; `ccr-6b4f88f6-s32p8g` (DBC `[min\|max]`, redone as #58); and `cursor/tesla-layout-corrections-0f22` (closed PR #29, not revived; its layouts are in *Charging-limit findings* › *Layouts from the closed PR #29*). A cloud session can't delete branches (HTTP 403 from the API and from `git push --delete`).
 
 **Devices** (comma and DashKit last checked 2026-12-07 ≈02:07 Z; not rechecked since):
 - **2026-12-08 ≈18:45 Z:** the phone runs `versionCode` 405 = `499da22` (#56), read through PocketPilot (`cmd package list packages --show-versioncode`). Build 395 (#54) was installed at ≈17:15 Z before that.
