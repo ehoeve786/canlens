@@ -428,6 +428,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     // ---- uploading recordings to GitHub ([Uploads])
 
     var uploadEnabled by mutableStateOf(Uploads.enabled(context)); private set
+    /** Off: uploads stay on unmetered Wi-Fi. On: Wi-Fi is preferred, cellular is the fallback. */
+    var uploadCellular by mutableStateOf(Uploads.allowCellular(context)); private set
     var uploadRepo by mutableStateOf(Uploads.repo(context)); private set
     /** Goes up when the token changes, for Settings to read [hasGitHubToken] again. */
     var uploadToken by mutableIntStateOf(0); private set
@@ -437,6 +439,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         uploadEnabled = on
         preferences.edit { putBoolean(Uploads.ENABLED, on) }
         if (on) Uploads.schedule(context, now = true) else Uploads.cancel(context)
+    }
+
+    fun allowCellularUpload(on: Boolean) {
+        uploadCellular = on
+        preferences.edit { putBoolean(Uploads.CELLULAR, on) }
+        Uploads.reschedule(context)
     }
 
     /** Recording file size in MiB ([Uploads.splitMiB]); the next recording uses it. */
@@ -1022,7 +1030,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     init {
         session.restore()
-        // recordings left from before (a crash, no Wi-Fi when the last one ended)
+        // recordings left from before (a crash, no network when the last one ended)
         Uploads.schedule(context)
         // last: a request may come in at once, and reads everything above
         if (apiEnabled) api.start()
