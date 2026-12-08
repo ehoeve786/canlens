@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-08 ≈17:10 Z.
+Last updated: 2026-12-08 ≈17:40 Z.
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `51ebac0` (#47). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -74,9 +74,9 @@ Relayed 2026-12-08 ≈16:20 Z by the DashKit firmware session, at the owner's re
 - **Status (relayed):** 207 files, about 6 GB, uploaded and verified; their phone copies deleted.
 - **Reading them from a cloud session:** attach the repo first (`add_repo` `ehoeve786/canlens-logs`). `gh release download` fails there (it needs GraphQL); use REST: `gh api repos/ehoeve786/canlens-logs/releases/tags/recordings` lists the assets, `gh api -H 'Accept: application/octet-stream' repos/ehoeve786/canlens-logs/releases/assets/<id>` downloads one.
 - **Privacy:** recordings can hold GPS positions and the VIN. Keep the repo private; don't quote those values in commits, PRs or notes.
-- **In the app (built 2026-12-08, needs a build with it on the phone):** Settings › *Recordings upload*. Off until turned on; the GitHub token is entered once, kept encrypted (`SecretStore` `githubToken`), not in backups. Recommended token: fine-grained, repository access only `canlens-logs`, permission *Contents: Read and write*.
-  - What goes: as the script (same folders and endings, not `comma-rlogs/`, not empty files), once the recorder has closed the file. Uploads wait for unmetered Wi-Fi and while a live stream runs; a failure is retried with backoff from 60 s; a refused token (401/403/404) waits for a change.
-  - Delete: only after the asset is read back from GitHub with the same name and size and state `uploaded`. A file the script uploaded already is just deleted; same name with another size is left on the phone and named in Settings.
+- **In the app (built 2026-12-08, needs a build with it on the phone):** Settings › *Recordings upload*. Off until turned on; the GitHub token is entered once, kept encrypted (`SecretStore` `githubToken`), not in backups. Token: a fine-grained PAT for only `canlens-logs`, Contents: Read and write, short expiry. That permission also allows pushes, so the repo stays logs-only. The repo must be private: each pass checks `GET /repos/{repo}` and refuses a public repo, and a 404/403 is reported as the token's scope.
+  - What goes: as the script (same folders and endings, not `comma-rlogs/`, not empty files), once the recorder has closed the file. A recording is MediaStore `IS_PENDING` until it is closed; pending files are skipped. Uploads wait for unmetered Wi-Fi and while a live stream runs; a failure is retried with backoff from 60 s; a refused token (401/403/404) waits for a change. A 422 is a duplicate only when the body says `already_exists`. Any other 422 fails that file, the pass continues, and the file is tried at most 3 times (the count is kept on the phone). Failed files are named in the status.
+  - Delete: only after a fresh stat (size, date modified, generation) still matches and the asset's `digest` is the sha256 of the bytes. A file that changed is kept for the next pass. A name already on GitHub is deleted only when the local sha256 matches; a missing or different digest is left on the phone and named in Settings. An asset that is not `uploaded` is replaced only when its `updated_at` is older than 30 minutes; a newer one is left this pass. Whether a file is still being written is checked again just before the upload and just before the delete.
   - Releases: the last `recordings*` release is filled; at 990 assets the next is `recordings-<yyyy-mm>`, then `-b`, `-c`, …
   - The Termux scripts still work beside it (they skip names already uploaded).
   - **Progress:** Settings shows the file being sent (bar, MiB sent of total) and this pass's done / waiting / failed; a notification with a progress bar shows the same while a pass runs (owner's request, relayed and confirmed 2026-12-08).
@@ -204,6 +204,15 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
    - Done when: after a drive, at home on Wi-Fi, Settings says "uploaded N; deleted N from the phone", the files are assets of the release, and *Waiting* says nothing.
 11. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
    - Done when: each has a `:core` test that fails before the change and passes after it.
+12. **Not in this PR** (upload review, 2026-12-08). Low findings left as they are:
+   - leading-dot names
+   - dedup suffix
+   - busy leak on `create()` failure
+   - `VALIDATED` capability
+   - response size caps
+   - `owner/..`
+   - `MAX_PAGES`
+   - Done when: each is fixed or explicitly declined.
 
 ### Open questions (waiting on the owner)
 

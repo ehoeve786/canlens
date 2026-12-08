@@ -10,6 +10,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import android.content.ContentUris
 import android.content.Context
@@ -23,6 +24,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import com.ehoeve.canlens.core.AttemptLog
+import com.ehoeve.canlens.core.FileStamp
 import com.ehoeve.canlens.core.GitHubReleases
 import com.ehoeve.canlens.core.LocalFile
 import com.ehoeve.canlens.core.RecordingUpload
@@ -50,6 +53,7 @@ object Uploads {
     const val REPO = "uploadRepo"
     const val TOKEN = "githubToken"
     private const val STATUS = "uploadStatus"
+    internal const val ATTEMPTS = "uploadAttempts"
     const val SPLIT = "recordSplitMiB"
     private const val JOB_ID = 62_404
     private const val TAG = "CANLensUpload"
@@ -125,7 +129,7 @@ object Uploads {
     fun waiting(context: Context): List<LocalFile> {
         val names = synchronized(busy) { busy.toSet() }
         return runCatching { MediaStoreFiles(context).list() }.getOrDefault(emptyList())
-            .filter { it.name !in names && RecordingUpload.wanted(it.relativePath, it.name, it.size) }
+            .filter { !it.pending && it.name !in names && RecordingUpload.wanted(it.relativePath, it.name, it.size) }
     }
 
     /** One pass, on the job's thread. True: try again later (backoff). */
@@ -145,23 +149,31 @@ object Uploads {
                 again = false
                 val http = UrlHttp { url -> (params.network?.openConnection(url) ?: url.openConnection()) as HttpURLConnection }
                 onHttp(http)
-                val uploader = RecordingUploader(GitHubReleases(repo, token, http), MediaStoreFiles(context)) { YearMonth.now().let { it.year to it.monthValue } }
-                val busyNow = synchronized(busy) { busy.toSet() }
-                val result = uploader.run(busyNow, { stop() || streaming }) { show(context, it) }
+                val uploader = RecordingUploader(
+                    GitHubReleases(repo, token, http), MediaStoreFiles(context),
+                    { YearMonth.now().let { it.year to it.monthValue } }, PrefAttempts(preferences(context)),
+                )
+                val result = uploader.run(busy = { synchronized(busy) { busy.toSet() } }, stop = { stop() || streaming }) { show(context, it) }
                 val done = buildList {
                     if (result.uploaded.isNotEmpty()) add("uploaded ${result.uploaded.size}")
                     if (result.deleted.isNotEmpty()) add("deleted ${result.deleted.size} from the phone")
                     if (result.kept.isNotEmpty()) add("kept ${result.kept.size} on the phone (no right to delete: All files access)")
-                    if (result.conflicts.isNotEmpty()) add("left ${result.conflicts.size} whose name is on GitHub with another size: ${result.conflicts.take(3).joinToString()}")
+                    if (result.conflicts.isNotEmpty()) add("left ${result.conflicts.size} (size or digest differs): ${result.conflicts.take(3).joinToString()}")
+                    if (result.failed.isNotEmpty()) add("failed ${result.failed.size}: ${result.failed.take(3).joinToString()}")
+                    if (result.skipped.isNotEmpty()) add("left ${result.skipped.size} for the next pass")
                 }.joinToString("; ")
                 when {
+                    result.stopped -> { say(context, (done.ifEmpty { "Nothing sent" }) + "; paused"); return false }
                     result.problem != null -> {
                         say(context, listOf(done, result.problem + if (result.retry) "; trying again later" else "").filter { it.isNotEmpty() }.joinToString("; "))
                         Log.w(TAG, "upload stopped: ${result.problem}")
                         return result.retry
                     }
-                    result.stopped -> { say(context, (done.ifEmpty { "Nothing sent" }) + "; paused"); return false }
-                    !again -> { say(context, done.ifEmpty { "Up to date" }); return false }
+                    !again -> {
+                        val line = done.ifEmpty { "Up to date" }
+                        say(context, if (result.retry) "$line; trying again later" else line)
+                        return result.retry
+                    }
                     else -> if (done.isNotEmpty()) say(context, done)
                 }
             }
@@ -197,15 +209,60 @@ object Uploads {
     fun mib(bytes: Long) = "%.1f MiB".format(Locale.US, bytes / (1024.0 * 1024.0))
 }
 
+/** Rejected uploads, kept across passes: `name<TAB>count` per line. Names have no tabs. */
+internal class PrefAttempts(private val prefs: SharedPreferences) : AttemptLog {
+    private val lock = Any()
+
+    private fun read(): LinkedHashMap<String, Int> {
+        val map = LinkedHashMap<String, Int>()
+        for (line in prefs.getString(Uploads.ATTEMPTS, null).orEmpty().lineSequence()) {
+            val tab = line.indexOf('\t')
+            if (tab <= 0) continue
+            val n = line.substring(tab + 1).toIntOrNull() ?: continue
+            if (n > 0) map[line.substring(0, tab)] = n
+        }
+        return map
+    }
+
+    private fun write(map: Map<String, Int>) {
+        prefs.edit(commit = true) { putString(Uploads.ATTEMPTS, map.entries.joinToString("\n") { "${it.key}\t${it.value}" }) }
+    }
+
+    override fun count(name: String) = synchronized(lock) { read()[name] ?: 0 }
+
+    override fun increment(name: String) = synchronized(lock) {
+        val map = read()
+        val n = (map[name] ?: 0) + 1
+        map[name] = n
+        write(map)
+        n
+    }
+
+    override fun clear(name: String) = synchronized(lock) {
+        val map = read()
+        if (map.remove(name) != null) write(map)
+    }
+}
+
 /** The recordings under `Download/CANLens/` that MediaStore lists: the app's own, and with All files access everyone's. */
 class MediaStoreFiles(private val context: Context) : UploadFiles {
     private val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
+    private fun columns(): Array<String> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) arrayOf(
+        MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH,
+        MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.GENERATION_MODIFIED,
+    ) else arrayOf(
+        MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH,
+        MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.IS_PENDING,
+    )
+
     override fun list(): List<LocalFile> {
         val out = ArrayList<LocalFile>()
-        val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH)
-        context.contentResolver.query(collection, columns, "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+        context.contentResolver.query(collection, columns(), "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
             arrayOf(Environment.DIRECTORY_DOWNLOADS + "/CANLens/%"), null)?.use { c ->
+            val modAt = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+            val pendAt = c.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+            val genAt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) c.getColumnIndex(MediaStore.MediaColumns.GENERATION_MODIFIED) else -1
             while (c.moveToNext()) {
                 val id = c.getLong(0)
                 val name = c.getString(1) ?: continue
@@ -213,7 +270,10 @@ class MediaStoreFiles(private val context: Context) : UploadFiles {
                 // the size of the file itself: MediaStore's column can lag behind a file just closed
                 if (!RecordingUpload.wanted(path, name, 1)) continue
                 val size = runCatching { context.contentResolver.openFileDescriptor(uri(id), "r")?.use { it.statSize } }.getOrNull() ?: continue
-                out += LocalFile(id.toString(), path, name, size)
+                out += LocalFile(id.toString(), path, name, size,
+                    modified = if (modAt >= 0) c.getLong(modAt) else 0L,
+                    generation = if (genAt >= 0) c.getLong(genAt) else 0L,
+                    pending = pendAt >= 0 && c.getInt(pendAt) == 1)
             }
         }
         return out
@@ -224,8 +284,25 @@ class MediaStoreFiles(private val context: Context) : UploadFiles {
     override fun open(file: LocalFile): InputStream =
         context.contentResolver.openInputStream(uri(file.key.toLong())) ?: throw IOException("Can't read ${file.name}")
 
-    override fun delete(file: LocalFile): Boolean =
-        runCatching { context.contentResolver.delete(uri(file.key.toLong()), null, null) > 0 }.getOrDefault(false)
+    override fun stat(file: LocalFile): FileStamp? {
+        val id = file.key.toLongOrNull() ?: return null
+        val u = uri(id)
+        val size = runCatching { context.contentResolver.openFileDescriptor(u, "r")?.use { it.statSize } }.getOrNull() ?: return null
+        val cols = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) arrayOf(
+            MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.GENERATION_MODIFIED,
+        ) else arrayOf(MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.IS_PENDING)
+        val cursor = context.contentResolver.query(u, cols, null, null, null) ?: return null
+        return cursor.use { c ->
+            if (!c.moveToFirst()) return null
+            FileStamp(size, c.getLong(0), if (c.columnCount > 2) c.getLong(2) else 0L, c.getInt(1) == 1)
+        }
+    }
+
+    /** Refuses when the file's size or change markers moved since it was listed. */
+    override fun delete(file: LocalFile): Boolean {
+        if (stat(file) != file.stamp()) return false
+        return runCatching { context.contentResolver.delete(uri(file.key.toLong()), null, null) > 0 }.getOrDefault(false)
+    }
 }
 
 /** Runs [Uploads.run] off the main thread; Android stops it when Wi-Fi goes, and starts it again later. */
