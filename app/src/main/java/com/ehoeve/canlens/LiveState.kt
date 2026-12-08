@@ -545,6 +545,8 @@ class LiveState(
         recorded = null
         onStart()
         source = from
+        // recordings wait to be uploaded until the stream ends
+        Uploads.streamStarted()
         pendingAutoRecord = autoRecord
         LiveService.title = { (if (recording != null) "Recording · " else "Live · ") + name }
         LiveService.status = { "${store.frameCount} frames, ${store.messages.size} messages" + (recording?.let { " · Download/CANLens/$it" } ?: "") }
@@ -647,6 +649,7 @@ class LiveState(
             source = LiveSource.NONE
             LiveService.stop = null; LiveService.status = null; LiveService.title = null
             LiveService.end(context)
+            Uploads.streamStopped(context)
             report("Stopped: ${store.frameCount} frames kept")
         }
     }

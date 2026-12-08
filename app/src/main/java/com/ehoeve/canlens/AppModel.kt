@@ -424,6 +424,41 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         set(value) { secrets.put("commaInstallToken", value.trim()) }
 
     fun entryKey(id: String): String = secrets.get(secretName(id))
+
+    // ---- uploading recordings to GitHub ([Uploads])
+
+    var uploadEnabled by mutableStateOf(Uploads.enabled(context)); private set
+    var uploadRepo by mutableStateOf(Uploads.repo(context)); private set
+    /** Goes up when the token changes, for Settings to read [hasGitHubToken] again. */
+    var uploadToken by mutableIntStateOf(0); private set
+    val hasGitHubToken: Boolean get() = secrets.get(Uploads.TOKEN).isNotEmpty()
+
+    fun enableUpload(on: Boolean) {
+        uploadEnabled = on
+        preferences.edit { putBoolean(Uploads.ENABLED, on) }
+        if (on) Uploads.schedule(context, now = true) else Uploads.cancel(context)
+    }
+
+    /** Recording file size in MiB ([Uploads.splitMiB]); the next recording uses it. */
+    var splitMiB by mutableIntStateOf(Uploads.splitMiB(context)); private set
+
+    fun chooseSplit(mib: Int) {
+        splitMiB = mib
+        preferences.edit { putInt(Uploads.SPLIT, mib) }
+    }
+
+    fun changeUploadRepo(repo: String) {
+        uploadRepo = repo.trim()
+        preferences.edit { putString(Uploads.REPO, uploadRepo) }
+    }
+
+    fun setGitHubToken(token: String) {
+        secrets.put(Uploads.TOKEN, token.trim())
+        uploadToken++
+        if (token.isNotBlank()) Uploads.schedule(context, now = true)
+    }
+
+    fun uploadNow() = Uploads.schedule(context, now = true)
     fun setEntryKey(id: String, value: String) { secrets.put(secretName(id), value.trim()) }
 
     fun addNamingEntry(provider: NamingProvider, model: String = "", baseUrl: String = "", key: String = ""): NamingEndpoint {
@@ -987,6 +1022,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     init {
         session.restore()
+        // recordings left from before (a crash, no Wi-Fi when the last one ended)
+        Uploads.schedule(context)
         // last: a request may come in at once, and reads everything above
         if (apiEnabled) api.start()
     }
