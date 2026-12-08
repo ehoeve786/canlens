@@ -27,6 +27,10 @@ class UploadTest {
         var reject = setOf<String>()
         /** Names that answer `already_exists` and are then listed as this asset. */
         val planted = HashMap<String, Asset>()
+        /** Names that answer `already_exists` and are not listed afterwards. */
+        var ghosts = setOf<String>()
+        /** State stored for a 201 upload. */
+        var uploadState = "uploaded"
         val calls = ArrayList<String>()
 
         fun release(tag: String, vararg assets: Asset) = R(nextId++, tag, assets.toMutableList()).also { releases += it }
@@ -75,6 +79,7 @@ class UploadTest {
                     val r = releases.first { it.id == path.split('/')[2].toLong() }
                     val name = URLDecoder.decode(url.substringAfter("name=").substringBefore('&'), "UTF-8")
                     if (name in reject) return HttpReply(422, """{"message":"already exists in the name","errors":[{"code":"invalid"}]}""")
+                    if (name in ghosts) return HttpReply(422, """{"message":"Validation Failed","errors":[{"code":"already_exists","field":"name"}]}""")
                     planted[name]?.let { plantedAsset ->
                         if (r.assets.none { it.name == name }) r.assets += plantedAsset
                         return HttpReply(422, """{"message":"Validation Failed","errors":[{"code":"already_exists","field":"name"}]}""")
@@ -85,7 +90,7 @@ class UploadTest {
                     val kept = keepOnly
                     val digest = if (kept != null || omitDigest) null else "sha256:" + hashStream(data.inputStream()).first
                     // a cut-off is already old, so the next pass may replace it; a fresh one is a separate case
-                    val a = Asset(nextId++, name, kept ?: data.size.toLong(), if (kept == null) "uploaded" else "starter", digest, updatedAt = if (kept == null) null else 0L)
+                    val a = Asset(nextId++, name, kept ?: data.size.toLong(), if (kept == null) uploadState else "starter", digest, updatedAt = if (kept == null) null else 0L)
                     r.assets += a
                     if (kept != null) HttpReply(502, "{}") else HttpReply(201, json(a))
                 }
@@ -97,8 +102,17 @@ class UploadTest {
     private class FakeFiles(vararg files: LocalFile) : UploadFiles {
         val current = files.associateBy { it.name }.toMutableMap()
         var refuseDelete = false
+        /** Each stat() moves these, as a MediaStore rescan does, without touching the bytes. */
+        var driftGeneration = false
+        var driftModified = false
+        /** stat() reports this size instead of the file's, when set. */
+        var statSize: Long? = null
+        /** stat() reports pending, when set. */
+        var statPending: Boolean? = null
         /** Applied when the file is read: the stat seen at the next check. */
         val changed = HashMap<String, (LocalFile) -> LocalFile>()
+        /** Bytes returned on the second read of a file (a rewrite of the same length). */
+        var secondRead: ByteArray? = null
         var deleteCalls = 0
         val opened = ArrayList<String>()
         /** After a read, so a test can move the busy set between upload and delete. */
@@ -107,10 +121,21 @@ class UploadTest {
         val files: List<LocalFile> get() = current.values.toList()
 
         override fun list() = current.values.toList()
-        override fun stat(file: LocalFile) = current[file.name]?.stamp()
+        override fun stat(file: LocalFile): FileStamp? {
+            val cur = current[file.name] ?: return null
+            val next = cur.copy(
+                size = statSize ?: cur.size,
+                modified = cur.modified + if (driftModified) 1 else 0,
+                generation = cur.generation + if (driftGeneration) 1 else 0,
+                pending = statPending ?: cur.pending,
+            )
+            if (driftModified || driftGeneration) current[file.name] = cur.copy(modified = next.modified, generation = next.generation)
+            return next.stamp()
+        }
         override fun open(file: LocalFile): InputStream {
             opened += file.name
-            val data = bytesFor(file.size.toInt())
+            val again = secondRead?.takeIf { opened.count { it == file.name } > 1 }
+            val data = again ?: bytesFor(file.size.toInt())
             changed[file.name]?.let { current[file.name] = it(current.getValue(file.name)) }
             return object : InputStream() {
                 private val raw = data.inputStream()
@@ -122,7 +147,10 @@ class UploadTest {
         }
         override fun delete(file: LocalFile): Boolean {
             deleteCalls++
-            if (refuseDelete || stat(file) != file.stamp()) return false
+            if (refuseDelete) return false
+            val now = stat(file) ?: return false
+            // date and generation may have moved; only a new size or pending flag refuses
+            if (!now.sameContent(file.stamp())) return false
             return current.remove(file.name) != null
         }
     }
@@ -325,24 +353,101 @@ class UploadTest {
     }
 
     @Test
-    fun aChangedFileIsNotDeleted() {
-        val touches = listOf<(LocalFile) -> LocalFile>(
-            { it.copy(size = it.size + 1) },
-            { it.copy(modified = it.modified + 1) },
-            { it.copy(generation = it.generation + 1) },
-        )
-        for (touch in touches) {
+    fun aChangedSizeIsNotDeleted() {
+        val gh = FakeGitHub().apply { release("recordings") }
+        val files = FakeFiles(file("a.log", 10, modified = 5, generation = 3))
+        files.changed["a.log"] = { it.copy(size = it.size + 1) }
+        val r = uploader(gh, files).run(emptySet())
+        assertEquals(emptyList<String>(), r.deleted)
+        assertEquals(emptyList<String>(), r.uploaded)
+        assertEquals(0, files.deleteCalls)
+        assertEquals(1, files.files.size)
+        assertTrue(gh.releases[0].assets.isEmpty())
+        assertTrue(r.retry)
+        assertEquals(listOf("a.log (changed while checking)"), r.skipped)
+        assertEquals("left 1 for the next pass: a.log (changed while checking)", RecordingUpload.skippedStatus(r.skipped))
+    }
+
+    @Test
+    fun aSameSizeRewriteAfterTheUploadIsNotDeleted() {
+        val gh = FakeGitHub().apply { release("recordings") }
+        val files = FakeFiles(file("a.log", 10, modified = 5, generation = 3))
+        files.secondRead = ByteArray(10) { 1 }
+        val r = uploader(gh, files).run(emptySet())
+        assertEquals(emptyList<String>(), r.deleted)
+        assertEquals(emptyList<String>(), r.uploaded)
+        assertEquals(1, files.files.size)
+        assertTrue(gh.releases[0].assets.isEmpty())
+        assertEquals(listOf("a.log (changed while checking)"), r.skipped)
+    }
+
+    /**
+     * The stuck file: every stat sees a new date or generation (a rescan after the listing, and again after the
+     * upload reads the file) while the bytes stay. The asset must remain and the phone copy must go.
+     */
+    @Test
+    fun aRescanOfDateOrGenerationStillKeepsTheUpload() {
+        val name = "can-log-comma-2026-12-08-102045.log.zst"
+        for ((gen, date) in listOf(true to false, false to true)) {
             val gh = FakeGitHub().apply { release("recordings") }
-            val files = FakeFiles(file("a.log", 10, modified = 5, generation = 3))
-            files.changed["a.log"] = touch
+            val files = FakeFiles(file(name, 48, modified = 5, generation = 3))
+            files.driftGeneration = gen
+            files.driftModified = date
             val r = uploader(gh, files).run(emptySet())
-            assertEquals(emptyList<String>(), r.deleted)
-            assertEquals(0, files.deleteCalls)
-            assertEquals(1, files.files.size)
-            assertTrue(gh.releases[0].assets.isEmpty())
-            assertTrue(r.retry)
-            assertEquals(listOf("a.log"), r.skipped)
+            assertNull(r.problem)
+            assertEquals(listOf(name), r.uploaded)
+            assertEquals(listOf(name), r.deleted)
+            assertEquals(emptyList<String>(), r.skipped)
+            assertTrue(gh.calls.none { it.startsWith("DELETE") })
+            assertEquals(digestFor(48), gh.releases[0].assets.single().digest)
+            val again = uploader(gh, files).run(emptySet())
+            assertEquals(emptyList<String>(), again.uploaded)
+            assertEquals(emptyList<String>(), again.skipped)
+            assertEquals(1, gh.releases[0].assets.size)
         }
+    }
+
+    @Test
+    fun eachSkipSaysWhy() {
+        val busyGh = FakeGitHub().apply { release("recordings") }
+        var listed = false
+        // in the listing it is finished; the recorder opens it again before this file is sent
+        val busy = uploader(busyGh, FakeFiles(file("open.log"))).run(busy = {
+            if (!listed) { listed = true; emptySet() } else setOf("open.log")
+        })
+        assertEquals(listOf("open.log (busy)"), busy.skipped)
+        assertTrue(busyGh.releases[0].assets.isEmpty())
+
+        val grew = FakeGitHub().apply { release("recordings") }
+        val grewFiles = FakeFiles(file("grew.log", 10))
+        grewFiles.statSize = 11
+        val grewResult = uploader(grew, grewFiles).run(emptySet())
+        assertEquals(listOf("grew.log (changed while checking)"), grewResult.skipped)
+        assertTrue(grew.calls.none { it.startsWith("POST https://uploads") })
+
+        val pending = FakeGitHub().apply { release("recordings") }
+        val pendingFiles = FakeFiles(file("back.log"))
+        pendingFiles.statPending = true
+        assertEquals(listOf("back.log (busy)"), uploader(pending, pendingFiles).run(emptySet()).skipped)
+
+        val fresh = FakeGitHub().apply {
+            release("recordings", Asset(1, "open.log", 4, "open", digest = null, updatedAt = NOW - 60_000))
+        }
+        assertEquals(listOf("open.log (upload in progress on GitHub)"), uploader(fresh, FakeFiles(file("open.log"))).run(emptySet()).skipped)
+
+        val ghost = FakeGitHub().apply { release("recordings"); ghosts = setOf("taken.log") }
+        val ghostResult = uploader(ghost, FakeFiles(file("taken.log"))).run(emptySet())
+        assertEquals(listOf("taken.log (name taken but not found)"), ghostResult.skipped)
+        assertTrue(ghost.releases[0].assets.isEmpty())
+        assertTrue(ghostResult.retry)
+
+        val unverified = FakeGitHub().apply { release("recordings"); uploadState = "processing" }
+        val unverifiedFiles = FakeFiles(file("slow.log"))
+        val unverifiedResult = uploader(unverified, unverifiedFiles).run(emptySet())
+        assertEquals(listOf("slow.log (not verified)"), unverifiedResult.skipped)
+        assertEquals("processing", unverified.releases[0].assets.single().state)
+        assertEquals(listOf("slow.log"), unverifiedFiles.files.map { it.name })
+        assertTrue(unverified.calls.none { it.startsWith("DELETE") })
     }
 
     @Test
@@ -430,7 +535,7 @@ class UploadTest {
         val skipped = uploader(fresh, freshFiles).run(emptySet())
         assertEquals(emptyList<String>(), skipped.deleted)
         assertEquals(emptyList<String>(), skipped.uploaded)
-        assertEquals(listOf("a.log"), skipped.skipped)
+        assertEquals(listOf("a.log (upload in progress on GitHub)"), skipped.skipped)
         assertTrue(skipped.retry)
         assertEquals("open", fresh.releases[0].assets.single().state)
         assertEquals(0, uploadsOf(fresh, "a.log"))
@@ -459,7 +564,7 @@ class UploadTest {
         assertEquals(0, files.deleteCalls)
         assertEquals(listOf("keep.log", "skip.log"), files.files.map { it.name }.sorted())
         assertTrue(gh.releases[0].assets.isEmpty())
-        assertEquals(listOf("keep.log", "skip.log"), r.skipped.sorted())
+        assertEquals(listOf("keep.log (busy)", "skip.log (busy)"), r.skipped.sorted())
         assertTrue(r.retry)
     }
 
