@@ -12,7 +12,7 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| (next) | not yet | — | **Recordings upload in the app** (owner's request 2026-12-08): Settings › Recordings upload, a GitHub token kept encrypted, Wi-Fi only, checked delete, release roll-over. See *Recordings storage*. |
+| #54 | not yet | — | **Recordings upload in the app** (owner's request 2026-12-08): Settings › Recordings upload, a GitHub token kept encrypted, Wi-Fi only, checked delete, release roll-over, progress bar in Settings and a notification, file size as a setting. See *Recordings storage*. |
 | #53 | not yet | — | Where recordings are kept now (*Recordings storage*). Docs only. |
 | #52 | 2026-12-08 14:07 Z | `2578d86` | **Three files per recording** (owner's request 2026-12-08 ≈14:00 Z): the CAN log (frames, markers), `comma-log-<time>.log` and `dashkit-log-<time>.log` beside it, plain text, every device line as it came after the phone's local time (`2026-12-08T13:45:01.234-07:00 …`), flushed each batch. Lines used to go into the CAN log as `diag` lines, and copying the DashKit's log view lost lines (it keeps only the newest). The local API's `/list` and `/open` skip the device logs. |
 | #50 | 2026-12-08 03:40 Z | Phone recorded on `0.1.368`; install-latest to-do closed. Docs only. |
@@ -79,7 +79,8 @@ Relayed 2026-12-08 ≈16:20 Z by the DashKit firmware session, at the owner's re
   - Delete: only after the asset is read back from GitHub with the same name and size and state `uploaded`. A file the script uploaded already is just deleted; same name with another size is left on the phone and named in Settings.
   - Releases: the last `recordings*` release is filled; at 990 assets the next is `recordings-<yyyy-mm>`, then `-b`, `-c`, …
   - The Termux scripts still work beside it (they skip names already uploaded).
-  - **File size 100 MiB** (owner's choice 2026-12-08, was 25 MiB since #28, which gave no reason): about 16 min of a comma drive (12.2k frames/s, 9.2 B/frame measured on `can-log-comma-2026-12-08-061000`). The split at 3/4 of the frame store (what the phone can load) still applies; at the phone's ≈2.75 GiB free that is ≈40 min. Larger files were declined: slower to open, a failed upload restarts the whole file, and a background job gets about 10 min.
+  - **Progress:** Settings shows the file being sent (bar, MiB sent of total) and this pass's done / waiting / failed; a notification with a progress bar shows the same while a pass runs (owner's request, relayed and confirmed 2026-12-08).
+  - **File size is a setting** (Settings › Recordings: 25 MiB, 100 MiB, or as big as GitHub allows; default 100 MiB). 25 MiB was chosen in #28 so files fit AI-chat attachment limits (owner, relayed 2026-12-08); with the upload, AI sessions can fetch files from the release instead. The default of 100 MiB: about 16 min of a comma drive (12.2k frames/s, 9.2 B/frame measured on `can-log-comma-2026-12-08-061000`). The split at 3/4 of the frame store (what the phone can load) still applies; at the phone's ≈2.75 GiB free that is ≈40 min. Larger files were declined: slower to open, a failed upload restarts the whole file, and a background job gets about 10 min.
 
 ### DashKit firmware through the comma: design
 

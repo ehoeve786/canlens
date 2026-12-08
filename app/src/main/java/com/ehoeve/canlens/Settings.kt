@@ -16,6 +16,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -169,8 +170,22 @@ private fun UploadSettings(model: AppModel) {
     val context = LocalContext.current
     var tokenDraft by remember { mutableStateOf("") }
     var waiting by remember { mutableStateOf<List<LocalFile>?>(null) }
-    // looked at again when the status changes: a file went, or a pass ended
-    LaunchedEffect(model.uploadEnabled, Uploads.status) { waiting = withContext(Dispatchers.IO) { Uploads.waiting(context) } }
+    // looked at again when a file is done and when a pass ends
+    LaunchedEffect(model.uploadEnabled, Uploads.progress?.done, Uploads.progress == null) { waiting = withContext(Dispatchers.IO) { Uploads.waiting(context) } }
+
+    SectionTitle("Recordings")
+    Text("New file every", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (mib in RecordingUpload.SPLIT_CHOICES) {
+            FilterChip(selected = model.splitMiB == mib, onClick = { model.chooseSplit(mib) },
+                label = { Text(if (mib == 0) "As big as it loads" else "$mib MiB") })
+        }
+    }
+    Hint(when (model.splitMiB) {
+        25 -> "About 4 minutes of a comma drive: small enough to attach to an AI chat."
+        0 -> "Up to GitHub's 2 GiB limit; in practice a file ends when it would be too big for this phone to open whole (about 40 minutes). Slow to open; a failed upload starts the whole file again."
+        else -> "About 16 minutes of a comma drive. AI sessions can fetch a file from the GitHub release instead of an attachment."
+    } + " A file also ends early when it would be too big for this phone to open. Applies from the next recording.")
 
     SectionTitle("Recordings upload")
     Row(Modifier.fillMaxWidth().toggleable(model.uploadEnabled, role = Role.Switch) { model.enableUpload(it) }, verticalAlignment = Alignment.CenterVertically) {
@@ -181,7 +196,7 @@ private fun UploadSettings(model: AppModel) {
         "(${RecordingUpload.FIRST_TAG}, then a new one such as ${RecordingUpload.FIRST_TAG}-2026-12 when one is nearly full), " +
         "and is deleted from the phone only once GitHub holds it under the same name and size. comma-rlogs/ stays on the phone.")
     var repo by remember { mutableStateOf(model.uploadRepo) }
-    OutlinedTextField(repo, { repo = it; model.setUploadRepo(it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Repository") },
+    OutlinedTextField(repo, { repo = it; model.changeUploadRepo(it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Repository") },
         placeholder = { Text(RecordingUpload.DEFAULT_REPO) }, isError = repo.isNotBlank() && !RecordingUpload.validRepo(repo.trim()))
     if (model.uploadToken >= 0 && model.hasGitHubToken) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -194,8 +209,18 @@ private fun UploadSettings(model: AppModel) {
         TextButton(enabled = tokenDraft.isNotBlank(), onClick = { model.setGitHubToken(tokenDraft); tokenDraft = "" }) { Text("Save token") }
         Hint("Best a fine-grained token (GitHub › Settings › Developer settings) for that one repository only, with Contents: Read and write.")
     }
-    val status = Uploads.lastStatus(context)
-    if (status.isNotEmpty()) Hint("Last: $status")
+    val p = Uploads.progress
+    if (p != null) {
+        Text(p.file?.let { "Uploading $it" } ?: p.step, style = MaterialTheme.typography.bodyMedium)
+        if (p.total > 0) {
+            LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth())
+            Hint("${Uploads.mib(p.sent)} of ${Uploads.mib(p.total)}")
+        }
+        Hint("This run: ${p.done} done, ${p.waiting} waiting" + if (p.failed.isNotEmpty()) ", ${p.failed.size} failed: ${p.failed.take(3).joinToString()}" else "")
+    } else {
+        val status = Uploads.lastStatus(context)
+        if (status.isNotEmpty()) Hint("Last: $status")
+    }
     val list = waiting
     when {
         list == null -> { }

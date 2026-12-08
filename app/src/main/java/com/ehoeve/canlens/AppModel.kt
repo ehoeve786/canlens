@@ -439,7 +439,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (on) Uploads.schedule(context, now = true) else Uploads.cancel(context)
     }
 
-    fun setUploadRepo(repo: String) {
+    /** Recording file size in MiB ([Uploads.splitMiB]); the next recording uses it. */
+    var splitMiB by mutableIntStateOf(Uploads.splitMiB(context)); private set
+
+    fun chooseSplit(mib: Int) {
+        splitMiB = mib
+        preferences.edit { putInt(Uploads.SPLIT, mib) }
+    }
+
+    fun changeUploadRepo(repo: String) {
         uploadRepo = repo.trim()
         preferences.edit { putString(Uploads.REPO, uploadRepo) }
     }

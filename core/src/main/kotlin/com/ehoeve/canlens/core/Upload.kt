@@ -59,6 +59,17 @@ object RecordingUpload {
     /** Checked upload: GitHub holds the file whole under its own name. Only then may the phone's copy go. */
     fun verified(asset: Asset, name: String, size: Long) = asset.name == name && asset.size == size && asset.state == "uploaded"
 
+    /**
+     * Where a recording starts its next file, in MiB compressed: 25 fits the upload limits of AI chats, 100 (the default)
+     * is about 16 min of a comma drive; 0 is GitHub's per-file limit, so in practice what the phone can load decides.
+     */
+    val SPLIT_CHOICES = listOf(25, 100, 0)
+    const val DEFAULT_SPLIT_MIB = 100
+    /** Under GitHub's 2 GiB per asset, with room for the batch that ends a file. */
+    const val GITHUB_FILE_MIB = 2000
+
+    fun splitBytes(mib: Int): Long = (if (mib in SPLIT_CHOICES && mib > 0) mib else if (mib == 0) GITHUB_FILE_MIB else DEFAULT_SPLIT_MIB) * 1024L * 1024L
+
     fun uploadUrl(repo: String, releaseId: Long, name: String) =
         "https://uploads.github.com/repos/$repo/releases/$releaseId/assets?name=" + URLEncoder.encode(name, "UTF-8")
 }
@@ -116,16 +127,21 @@ class UrlHttp(private val connect: (URL) -> HttpURLConnection = { it.openConnect
 }
 
 /** Sends exactly [size] bytes: a file that grew since it was listed is cut there, one that shrank fails the upload. */
-fun copyExactly(input: InputStream, out: OutputStream, size: Long) {
+fun copyExactly(input: InputStream, out: OutputStream, size: Long, sent: (Long) -> Unit = {}) {
     val buffer = ByteArray(1 shl 16)
     var left = size
+    var told = 0L
     while (left > 0) {
         val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
         if (n < 0) throw IOException("file shorter than its listed $size bytes")
         out.write(buffer, 0, n)
         left -= n
+        // every 256 KiB and at the end: often enough for a bar, not a call per buffer
+        if (size - left - told >= PROGRESS_STEP || left == 0L) { told = size - left; sent(told) }
     }
 }
+
+private const val PROGRESS_STEP = 256L * 1024
 
 /** A reply that says what to do next: [retry] later (network, GitHub busy), or not until something changes (token). */
 class UploadProblem(message: String, val retry: Boolean) : IOException(message)
@@ -228,6 +244,20 @@ class GitHubReleases(private val repo: String, private val token: String, privat
     private companion object { const val MAX_PAGES = 20 }
 }
 
+/** Where a pass is, for a progress bar: the file being sent ([sent] of [total] bytes), and the queue. */
+data class UploadProgress(
+    val step: String,
+    val file: String? = null,
+    val sent: Long = 0,
+    val total: Long = 0,
+    /** Files of this pass: finished (uploaded or found uploaded), still to go, and left (conflicts, failed). */
+    val done: Int = 0,
+    val waiting: Int = 0,
+    val failed: List<String> = emptyList(),
+) {
+    val fraction: Float get() = if (total > 0) (sent.toDouble() / total).toFloat().coerceIn(0f, 1f) else 0f
+}
+
 /** What one pass did. [problem] set: it stopped there; [retry] says whether trying again later may help. */
 data class UploadResult(
     val uploaded: List<String>,
@@ -252,18 +282,26 @@ class RecordingUploader(
     /** Year and month for a new release's tag. */
     private val month: () -> Pair<Int, Int>,
 ) {
-    fun run(busy: Set<String>, stop: () -> Boolean = { false }, progress: (String) -> Unit = {}): UploadResult {
+    fun run(busy: Set<String>, stop: () -> Boolean = { false }, onProgress: (UploadProgress) -> Unit = {}): UploadResult {
         val uploaded = ArrayList<String>(); val deleted = ArrayList<String>(); val kept = ArrayList<String>(); val conflicts = ArrayList<String>()
-        fun result(problem: String? = null, retry: Boolean = false, stopped: Boolean = false) =
-            UploadResult(uploaded, deleted, kept, conflicts, problem, retry, stopped)
+        var finished = 0
+        var total = 0
+        var current: String? = null
+        fun progress(step: String, file: String? = null, sent: Long = 0, size: Long = 0) =
+            onProgress(UploadProgress(step, file, sent, size, finished, total - finished - conflicts.size, conflicts.toList()))
+        fun result(problem: String? = null, retry: Boolean = false, stopped: Boolean = false): UploadResult {
+            if (problem != null) onProgress(UploadProgress(problem, null, 0, 0, finished, total - finished - conflicts.size, conflicts + listOfNotNull(current)))
+            return UploadResult(uploaded, deleted, kept, conflicts, problem, retry, stopped)
+        }
         try {
             val waiting = files.list().filter { it.name !in busy && RecordingUpload.wanted(it.relativePath, it.name, it.size) }.sortedBy { it.relativePath + it.name }
+            total = waiting.size
             if (waiting.isEmpty()) return result()
             progress("Looking at the releases")
             var releases = github.releases().filter { RecordingUpload.isRecordingsTag(it.tag) }
             // what every recordings release holds, by name, so nothing is sent twice
             val held = HashMap<String, Asset>()
-            var current: Release? = null
+            var release: Release? = null
             var count = 0
             fun load() {
                 held.clear()
@@ -271,35 +309,39 @@ class RecordingUploader(
                 for (tag in RecordingUpload.ordered(byTag.keys)) {
                     val assets = github.assets(byTag.getValue(tag))
                     for (a in assets) held[a.name] = a
-                    current = byTag.getValue(tag); count = assets.size
+                    release = byTag.getValue(tag); count = assets.size
                 }
             }
             load()
             for (file in waiting) {
                 if (stop()) return result(stopped = true)
+                current = file.name
                 val old = held[file.name]
                 if (old != null && old.state == "uploaded") {
-                    if (old.size == file.size) { if (files.delete(file)) deleted += file.name else kept += file.name }
+                    if (old.size == file.size) { if (files.delete(file)) deleted += file.name else kept += file.name; finished++ }
                     else conflicts += file.name
                     continue
                 }
                 // a cut-off upload leaves an asset that isn't "uploaded": it goes, and the file is sent again
                 if (old != null) { github.deleteAsset(old.id); held.remove(file.name) }
-                if (current == null || !RecordingUpload.hasRoom(count)) {
+                if (release == null || !RecordingUpload.hasRoom(count)) {
                     val (year, month) = month()
                     val tag = RecordingUpload.nextTag(releases.map { it.tag }, year, month)
                     progress("Making release $tag")
                     val made = github.createRelease(tag)
                     if (made == null) { releases = github.releases().filter { RecordingUpload.isRecordingsTag(it.tag) }; load() }
-                    else { releases = releases + made; current = made; count = 0 }
-                    if (current == null || !RecordingUpload.hasRoom(count)) return result("No recordings release with room", retry = true)
+                    else { releases = releases + made; release = made; count = 0 }
                 }
-                val release = current!!
-                progress("Uploading ${file.name} (${uploaded.size + 1} of ${waiting.size})")
-                val sent = github.upload(release, file.name, file.size) { out -> files.open(file).use { copyExactly(it, out, file.size) } }
+                // captured by load(), so no smart cast
+                val into = release?.takeIf { RecordingUpload.hasRoom(count) } ?: return result("No recordings release with room", retry = true)
+                val step = "Uploading ${file.name}"
+                progress(step, file.name, 0, file.size)
+                val sent = github.upload(into, file.name, file.size) { out ->
+                    files.open(file).use { copyExactly(it, out, file.size) { n -> progress(step, file.name, n, file.size) } }
+                }
                 count++
                 // checked against GitHub's own record, read again, not the upload's reply alone
-                val asset = (sent ?: github.assets(release).firstOrNull { it.name == file.name })?.let { github.asset(it.id) }
+                val asset = (sent ?: github.assets(into).firstOrNull { it.name == file.name })?.let { github.asset(it.id) }
                 if (asset == null || !RecordingUpload.verified(asset, file.name, file.size)) {
                     if (asset != null && asset.state == "uploaded" && asset.size != file.size) { conflicts += file.name; held[file.name] = asset; continue }
                     return result("${file.name}: GitHub doesn't hold it whole yet", retry = true)
@@ -307,7 +349,11 @@ class RecordingUploader(
                 held[file.name] = asset
                 uploaded += file.name
                 if (files.delete(file)) deleted += file.name else kept += file.name
+                finished++
+                progress("Uploaded ${file.name}")
             }
+            current = null
+            progress("Done")
             return result()
         } catch (e: UploadProblem) {
             return result(e.message, e.retry)

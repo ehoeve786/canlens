@@ -1,10 +1,16 @@
 package com.ehoeve.canlens
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
+import android.content.Intent
+import android.os.SystemClock
 import android.content.ContentUris
 import android.content.Context
 import android.content.SharedPreferences
@@ -21,6 +27,7 @@ import com.ehoeve.canlens.core.GitHubReleases
 import com.ehoeve.canlens.core.LocalFile
 import com.ehoeve.canlens.core.RecordingUpload
 import com.ehoeve.canlens.core.RecordingUploader
+import com.ehoeve.canlens.core.UploadProgress
 import com.ehoeve.canlens.core.UploadFiles
 import com.ehoeve.canlens.core.UrlHttp
 import java.io.IOException
@@ -43,8 +50,14 @@ object Uploads {
     const val REPO = "uploadRepo"
     const val TOKEN = "githubToken"
     private const val STATUS = "uploadStatus"
+    const val SPLIT = "recordSplitMiB"
     private const val JOB_ID = 62_404
     private const val TAG = "CANLensUpload"
+    private const val CHANNEL = "upload"
+    private const val NOTIFICATION_ID = 4
+    /** How often the notification may change: each post wakes the system UI. */
+    private const val REFRESH_MS = 1_000L
+    private var postedAt = 0L
 
     /** Names of files being written: not finished, so not uploaded. */
     private val busy = HashSet<String>()
@@ -55,15 +68,20 @@ object Uploads {
 
     /** What the last pass did or is doing, for Settings. */
     var status by mutableStateOf(""); private set
+    /** The pass under way (file, bytes, queue), null when none runs. */
+    var progress by mutableStateOf<UploadProgress?>(null); private set
+
+    /** Where a recording starts its next file ([RecordingUpload.SPLIT_CHOICES], MiB; 0: GitHub's limit). */
+    fun splitMiB(context: Context) = preferences(context).getInt(SPLIT, RecordingUpload.DEFAULT_SPLIT_MIB)
 
     fun preferences(context: Context): SharedPreferences = context.getSharedPreferences("canlens", Context.MODE_PRIVATE)
     fun enabled(context: Context) = preferences(context).getBoolean(ENABLED, false)
     fun repo(context: Context) = preferences(context).getString(REPO, null)?.takeIf { it.isNotBlank() } ?: RecordingUpload.DEFAULT_REPO
 
-    private fun say(context: Context, text: String, keep: Boolean = true) {
+    private fun say(context: Context, text: String) {
         val line = SimpleDateFormat("HH:mm", Locale.US).format(Date()) + " " + text
         status = line
-        if (keep) preferences(context).edit { putString(STATUS, line) }
+        preferences(context).edit { putString(STATUS, line) }
     }
 
     /** The last status, also from before the app was started. */
@@ -129,7 +147,7 @@ object Uploads {
                 onHttp(http)
                 val uploader = RecordingUploader(GitHubReleases(repo, token, http), MediaStoreFiles(context)) { YearMonth.now().let { it.year to it.monthValue } }
                 val busyNow = synchronized(busy) { busy.toSet() }
-                val result = uploader.run(busyNow, { stop() || streaming }) { say(context, it, keep = false) }
+                val result = uploader.run(busyNow, { stop() || streaming }) { show(context, it) }
                 val done = buildList {
                     if (result.uploaded.isNotEmpty()) add("uploaded ${result.uploaded.size}")
                     if (result.deleted.isNotEmpty()) add("deleted ${result.deleted.size} from the phone")
@@ -149,8 +167,34 @@ object Uploads {
             }
         } finally {
             running = false
+            progress = null
+            context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
         }
     }
+
+    /** The pass's progress: for Settings at once, in the notification at most every [REFRESH_MS] unless the file changed. */
+    private fun show(context: Context, p: UploadProgress) {
+        val fileChanged = progress?.file != p.file
+        progress = p
+        val now = SystemClock.elapsedRealtime()
+        if (!fileChanged && now - postedAt < REFRESH_MS) return
+        postedAt = now
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Recordings upload", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        val queue = "${p.done} done, ${p.waiting} waiting" + if (p.failed.isNotEmpty()) ", ${p.failed.size} failed" else ""
+        val builder = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentIntent(open)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setContentTitle(p.file?.let { "Uploading $it" } ?: "Uploading recordings")
+            .setContentText(if (p.total > 0) "${mib(p.sent)} of ${mib(p.total)} · $queue" else "${p.step} · $queue")
+        if (p.total > 0) builder.setProgress(1000, (p.fraction * 1000).toInt(), false) else builder.setProgress(0, 0, true)
+        runCatching { manager.notify(NOTIFICATION_ID, builder.build()) }
+    }
+
+    fun mib(bytes: Long) = "%.1f MiB".format(Locale.US, bytes / (1024.0 * 1024.0))
 }
 
 /** The recordings under `Download/CANLens/` that MediaStore lists: the app's own, and with All files access everyone's. */

@@ -213,6 +213,38 @@ class UploadTest {
     }
 
     @Test
+    fun progressCountsBytesAndTheQueue() {
+        val gh = FakeGitHub().apply { release("recordings", Asset(1, "taken.log", 7, "uploaded"), Asset(2, "clash.log", 9, "uploaded")) }
+        val files = FakeFiles(file("big.log", 600 * 1024), file("taken.log", 7), file("clash.log", 3))
+        val seen = ArrayList<UploadProgress>()
+        uploader(gh, files).run(emptySet()) { seen += it }
+        val bar = seen.filter { it.file == "big.log" }
+        assertEquals(listOf(0L, 256L * 1024, 512L * 1024, 600L * 1024), bar.map { it.sent })
+        assertTrue(bar.all { it.total == 600L * 1024 })
+        assertEquals(1f, bar.last().fraction)
+        val last = seen.last()
+        assertEquals(2, last.done)
+        assertEquals(0, last.waiting)
+        assertEquals(listOf("clash.log"), last.failed)
+    }
+
+    @Test
+    fun aFailureNamesTheFile() {
+        val gh = FakeGitHub().apply { release("recordings"); keepOnly = 1 }
+        val seen = ArrayList<UploadProgress>()
+        uploader(gh, FakeFiles(file("a.log"))).run(emptySet()) { seen += it }
+        assertEquals(listOf("a.log"), seen.last().failed)
+    }
+
+    @Test
+    fun splitSizes() {
+        assertEquals(25L shl 20, RecordingUpload.splitBytes(25))
+        assertEquals(100L shl 20, RecordingUpload.splitBytes(100))
+        assertEquals(2000L shl 20, RecordingUpload.splitBytes(0))
+        assertEquals("unknown: the default", 100L shl 20, RecordingUpload.splitBytes(7))
+    }
+
+    @Test
     fun nothingWaitingCallsNothing() {
         val gh = FakeGitHub()
         uploader(gh, FakeFiles()).run(emptySet())

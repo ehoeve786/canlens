@@ -22,6 +22,7 @@ import android.provider.OpenableColumns
 import com.ehoeve.canlens.core.DashKitLine
 import com.ehoeve.canlens.core.DeviceClock
 import com.ehoeve.canlens.core.FrameSink
+import com.ehoeve.canlens.core.RecordingUpload
 import com.ehoeve.canlens.core.appendCandump
 import com.ehoeve.canlens.core.appendMarker
 import com.ehoeve.canlens.core.appendDeviceLine
@@ -123,6 +124,8 @@ class Recorder(
     private val onEnd: (problem: String?) -> Unit = {},
 ) : Closeable {
     private val clock = Clock()
+    /** A new file of the recording starts once the current one holds this many compressed bytes (Settings › Recordings). */
+    private val maxFileBytes = RecordingUpload.splitBytes(Uploads.splitMiB(context))
     val firstName = fileName()
     val folder = "$source/" + firstName.removeSuffix(".log.zst")
 
@@ -221,7 +224,7 @@ class Recorder(
                 // a size split ends the file after whole batches, so every line lands in exactly one file
                 val at = if (roll >= 0) roll else text.length
                 writer!!.append(text, 0, at)
-                if (roll >= 0 || (!done && (written?.count ?: 0L) >= MAX_FILE_BYTES)) {
+                if (roll >= 0 || (!done && (written?.count ?: 0L) >= maxFileBytes)) {
                     writer.close()
                     writer = null
                     Uploads.closed(context, canName)
@@ -296,8 +299,6 @@ class Recorder(
         /** About a quarter second of a busy stream: the writer takes it then, or every [FLUSH_MS]. */
         const val BUFFER_CHARS = 64 * 1024
         const val FLUSH_MS = 200L
-        /** A new file of the recording starts once the current one holds this many compressed bytes (100 MiB, owner's choice 2026-12-08: about 16 min of a comma drive; GitHub resumes no upload, and a background job gets about 10 min). */
-        const val MAX_FILE_BYTES = 100L * 1024 * 1024
     }
 }
 
