@@ -49,7 +49,7 @@ The rest of #22–#33 is in `AGENTS.md`.
   | `cursor/tesla-layout-corrections-0f22` | **1 commit not on `main`**, 21 behind | "Suggest corrected Tesla layouts for the compressor and rear power" (2026-12-02). Never merged; see *Open questions*. |
 
 **Devices** (comma and DashKit last checked 2026-12-07 ≈02:07 Z; not rechecked since):
-- The owner's phone has CANLens `0.1.334` (`versionName` = `0.1.<build>`), i.e. build 334 = `8085193` (#45). Read 2026-12-07 ≈16:15 Z by the coordinating session through PocketPilot; not checked here. Builds 335–351 changed only `AGENTS.md` / `HANDOFF.md`, so the phone already runs the current app code.
+- The owner's phone has CANLens `0.1.368` (`versionName` = `0.1.<build>`), i.e. build 368 = `e7d2185` (#49), installed 2026-12-08 ≈03:2x Z. Read by the coordinating session through PocketPilot; not checked here. It no longer has *Read the screen*, which crashed builds ≤ 351.
 - The comma runs dashkitd with the #44 protocol, loaded at the 2026-12-07 ≈02:05 Z reboot.
 - The DashKit runs its old build, `V,Dec  3 2026 22:46:48`. The fixed firmware has not been installed.
 - No comma install has succeeded yet.
@@ -175,8 +175,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
    - Done when: against a recording with a known charger output, `CP_evseOutputDcCurrent` matches pack current within 2 %, or the signal is marked unreliable in the DBC.
 7. **Fix the stale comment in `build.yml`** (stale since #23, merged 2026-11-30 17:08 Z).
    - Done when: the comment no longer mentions `app/lint-baseline.xml`, CI is green, and the gap is removed from `AGENTS.md`.
-8. **Keep the phone on the latest build** (raised 2026-12-07 ≈16:15 Z; low priority: the phone's 0.1.334 has the same app code as build 351). Owner only: install `canlens.apk` from the `latest` release.
-   - Done when: Settings › Apps › CANLens shows `versionName` ≥ the build in the `latest` release notes (now `0.1.351`). Required before testing any later app change.
+8. ~~**Keep the phone on the latest build**~~ **Done 2026-12-08 ≈03:2x Z:** `0.1.368` (#49) installed, read through PocketPilot by the coordinating session. Raised 2026-12-07 ≈16:15 Z. Install the newest `canlens.apk` again before testing any later app change.
 9. **Suggestion-filter gaps** from `AGENTS.md` › Known issues (shutdown cluster, enum awareness, cross-bus echoes in the lists).
    - Done when: each has a `:core` test that fails before the change and passes after it.
 
