@@ -1,4 +1,4 @@
-# R8 rules for the release build. The libraries bring their own rules (AndroidX, Compose, CameraX, ML Kit,
+# R8 rules for the release build. The libraries bring their own rules (AndroidX, Compose,
 # coroutines); these cover what they don't.
 
 # zstd-jni: its native code finds Java classes, fields and methods by name.

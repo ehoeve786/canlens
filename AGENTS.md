@@ -120,7 +120,6 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
         │   ├── Tx.kt                  # transmit UI (USB or BLE)
         │   ├── Firmware.kt            # DashKit metrics, firmware log, install
         │   ├── SecretStore.kt         # Keystore-encrypted API keys
-        │   ├── CameraReader.kt        # screen readings via camera crosshair
         │   ├── PhoneSensors.kt        # phone motion/GPS/etc. as bus 9
         │   ├── OpenpilotBus.kt        # openpilot carState as a reference bus
         │   └── GuidedTest.kt          # hands-free in-car test with repeated markers
@@ -173,6 +172,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| [#49](https://github.com/ehoeve786/canlens/pull/49) | *Read the screen* removed (owner's call): it crashed the release app on every tap (`TextRecognition.getClient` got a null ML Kit component). `CameraReader.kt`, its chip, `readingName`, CameraX, ML Kit and the `CAMERA` permission are gone; typed readings (`range=312`) stay. |
 | [#48](https://github.com/ehoeve786/canlens/pull/48) | `HANDOFF.md` refreshed with the CANLENS Bot recheck of 2026-12-07 17:32–17:41 Z. Docs only. |
 | [#47](https://github.com/ehoeve786/canlens/pull/47) | `HANDOFF.md` brought current (branches, release, devices, to-do with acceptance criteria, open questions); `AGENTS.md` and `HANDOFF.md` both kept current with every change. Docs only. |
 | [#46](https://github.com/ehoeve786/canlens/pull/46) `aad5e5e` | `HANDOFF.md` trimmed to this repo only. Docs only. |
