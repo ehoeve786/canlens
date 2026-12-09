@@ -335,7 +335,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (needle.isEmpty()) return found
         for (message in store.messages) {
             // comma buses 128 and up are its own sent frames echoed back: copies that would double every hit
-            if (message.bus >= 128) continue
+            if (message.sent) continue
             val decoder = dbc.decoder(message.bus, message.id) ?: continue
             val wholeMessage = needle in decoder.name.lowercase() || needle in hexId(message.id).lowercase()
             for (signal in decoder.signals) {
@@ -346,7 +346,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             }
         }
         for (s in signals.autoResults) {
-            if (s.message.bus >= 128 || (needle !in s.signal.name.lowercase() && needle !in hexId(s.message.id).lowercase())) continue
+            if (s.message.sent || (needle !in s.signal.name.lowercase() && needle !in hexId(s.message.id).lowercase())) continue
             val key = PlotKey(s.message.bus, s.message.id, s.signal.name)
             if ((includePlotted || key !in plot.keys) && found.none { it.first == key }) found += key to "Decode's suggestion"
             if (found.size == limit) break
@@ -689,12 +689,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val starts = IntArray(minOf(moments.size, FILL_MOMENTS)) { moments[(it.toLong() * moments.size / minOf(moments.size, FILL_MOMENTS)).toInt()] - FILL_SPAN / 2 }
         // named signals of other messages that changed in those windows and rarely otherwise: one pass over the log, counting those messages only
         val together = if (starts.size < 2) emptyList() else {
-            val only = store.messages.let { all -> BooleanArray(all.size) { all[it] !== message && all[it].bus < 128 && dbc.decoder(all[it].bus, all[it].id)?.signals.orEmpty().isNotEmpty() } }
+            val only = store.messages.let { all -> BooleanArray(all.size) { all[it] !== message && !all[it].sent && dbc.decoder(all[it].bus, all[it].id)?.signals.orEmpty().isNotEmpty() } }
             val (total, windows) = store.windowFlips(starts, FILL_SPAN, only)
             store.messages.flatMap { m ->
                 val inWindows = windows.getOrNull(m.index)
                 val all = total.getOrNull(m.index)
-                if (m === message || m.bus >= 128 || inWindows == null || all == null) return@flatMap emptyList()
+                if (m === message || m.sent || inWindows == null || all == null) return@flatMap emptyList()
                 dbc.decoder(m.bus, m.id)?.signals.orEmpty().mapNotNull { s ->
                     val hits = inWindows.count { w -> w != null && s.bits.any { it < w.size && w[it] > 0 } }
                     val changes = s.bits.maxOf { if (it < all.size) all[it] else 0 }
@@ -765,7 +765,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             if (stems.isEmpty()) found
             else found.map { s ->
                 if (s.signal.name !in stems) s
-                else Suggestion(s.message, s.signal, if ("same name as neighbouring bits" in s.evidence) s.evidence else s.evidence + " · same name as neighbouring bits", minOf(s.confidence, Fill.THIN), s.messageName)
+                else s.sameNameCapped()
             }
         }
     }
@@ -856,7 +856,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun changedAround(times: IntArray, half: Int): List<List<Pair<PlotKey, Int>>> {
         if (times.isEmpty()) return emptyList()
         val messages = store.messages
-        val decoders = Array(messages.size) { m -> if (messages[m].bus >= 128) null else dbc.decoder(messages[m].bus, messages[m].id)?.takeIf { it.signals.isNotEmpty() } }
+        val decoders = Array(messages.size) { m -> if (messages[m].sent) null else dbc.decoder(messages[m].bus, messages[m].id)?.takeIf { it.signals.isNotEmpty() } }
         val starts = times.map { it - half }.distinct().sorted().toIntArray()
         val (total, windows) = store.windowFlips(starts, 2 * half, BooleanArray(messages.size) { decoders[it] != null })
         return times.map { at ->
@@ -890,11 +890,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     fun namedAt(times: IntArray): List<String?> {
         val half = FrameStore.TICKS_PER_SECOND.toInt() / 2
-        val only = store.messages.let { all -> BooleanArray(all.size) { all[it].bus < 128 && dbc.decoder(all[it].bus, all[it].id)?.signals.orEmpty().isNotEmpty() } }
+        val only = store.messages.let { all -> BooleanArray(all.size) { !all[it].sent && dbc.decoder(all[it].bus, all[it].id)?.signals.orEmpty().isNotEmpty() } }
         val (total, windows) = store.windowFlips(IntArray(times.size) { times[it] - half }, 2 * half, only)
         val best = arrayOfNulls<Pair<String, Int>>(times.size)
         for (message in store.messages) {
-            if (message.bus >= 128) continue
+            if (message.sent) continue
             val inWindows = windows.getOrNull(message.index) ?: continue
             val all = total.getOrNull(message.index) ?: continue
             for (s in dbc.decoder(message.bus, message.id)?.signals ?: continue) {
@@ -915,7 +915,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     fun changedSignals(from: Int, to: Int): List<Pair<PlotKey, Int>> =
         store.bitActivity(from, to).filterNotNull().flatMap { a ->
-            val decoder = if (a.message.bus >= 128) null else dbc.decoder(a.message.bus, a.message.id)
+            val decoder = if (a.message.sent) null else dbc.decoder(a.message.bus, a.message.id)
             decoder?.signals.orEmpty().mapNotNull { s ->
                 val changes = s.bits.sumOf { if (it < a.inside.size) a.outside[it] + a.inside[it] else 0 }
                 val moved = s.bits.any { it < a.inside.size && a.inside[it] > 0 }

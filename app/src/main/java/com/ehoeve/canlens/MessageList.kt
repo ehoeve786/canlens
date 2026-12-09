@@ -275,7 +275,7 @@ private fun DbcSheet(model: AppModel, onClose: () -> Unit) {
     // shares ids by chance and mostly gets the lengths wrong: assign it to the bus where it fits.
     val messages = model.store.messages
     val fits = { dbc: Dbc ->
-        messages.filter { it.id in dbc.messages && it.bus < 128 }.groupBy { it.bus }.toSortedMap().entries.joinToString("") { (bus, onBus) ->
+        messages.filter { it.id in dbc.messages && !it.sent }.groupBy { it.bus }.toSortedMap().entries.joinToString("") { (bus, onBus) ->
             "\nBus $bus: ${onBus.count { dbc.messages[it.id]!!.length == it.data.size } * 100 / onBus.size}% of ${onBus.size} fit"
         }
     }

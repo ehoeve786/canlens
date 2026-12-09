@@ -217,6 +217,36 @@ class AutoDecodeTest {
         assertTrue(rewritten.contains(" SG_ Speed : 8|12@1+ (0.1,0) [-10|500] \"kph\" XXX"))
     }
 
+    @Test fun suggestionCopyKeepsMessageNameAndTime() {
+        val store = FrameStore()
+        store.frame(0, 0, 0x100, byteArrayOf(1), 0, 1)
+        val s = Suggestion(store.messages[0], Signal("A", 0, 8, true, false, 1.0, 0.0, "", -1, false), "seen", 0.9, "MSG", 42)
+        val renamed = s.copy(s.signal.renamed("B"), confidence = 0.8)
+        assertEquals(listOf("B", "seen", "MSG"), listOf(renamed.signal.name, renamed.evidence, renamed.messageName))
+        assertEquals(42, renamed.at)
+        val capped = s.sameNameCapped().sameNameCapped()
+        assertEquals(Fill.THIN, capped.confidence, 0.0)
+        assertEquals("seen · ${Suggestion.SAME_NAME}", capped.evidence)
+    }
+
+    @Test fun sentFramesKnowTheirCarBus() {
+        val store = FrameStore()
+        store.frame(0, 1, 0x100, byteArrayOf(1), 0, 1)
+        store.frame(0, 129, 0x100, byteArrayOf(1), 0, 1)
+        val (heard, sent) = store.messages.sortedBy { it.bus }
+        assertEquals(false to 1, heard.sent to heard.carBus)
+        assertEquals(true to 1, sent.sent to sent.carBus)
+    }
+
+    @Test fun aRenamedMessageKeepsItsUnreadLinesAndTransmitter() {
+        val text = "BO_ 256 A: 8 GTW\n SG_ Speed : 0|16@1+ (0.1,0) [0|500] \"kph\" XXX\n SG_ Odd ? garbage\n"
+        val dbc = Dbc.parse(text, "t").withMessageName(256, "B", 8)
+        val m = dbc.messages[256]!!
+        assertEquals(listOf("B", "GTW"), listOf(m.name, m.transmitter))
+        assertTrue(dbc.write().contains(" SG_ Odd ? garbage"))
+        assertEquals(listOf("Speed"), dbc.withoutSignal(256, "Nope").messages[256]!!.signals.map { it.name })
+    }
+
     @Test fun garbageAndCutRlogsReadWithoutCrashing() {
         val random = java.util.Random(7)
         for (size in listOf(0, 3, 8, 64, 4096)) {

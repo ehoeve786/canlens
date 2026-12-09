@@ -7,7 +7,16 @@ import kotlin.math.sqrt
  * A signal the automatic decoder proposes, why, and how sure it is (0..1). Meant to be reviewed, not trusted.
  * [messageName]: what to call the message when the DBC doesn't have it yet (NEW_<id> when null). [at]: the store time it is about, for an event.
  */
-class Suggestion(val message: FrameStore.Message, val signal: Signal, val evidence: String, val confidence: Double, val messageName: String? = null, val at: Int? = null)
+class Suggestion(val message: FrameStore.Message, val signal: Signal, val evidence: String, val confidence: Double, val messageName: String? = null, val at: Int? = null) {
+    /** This suggestion with the given fields changed; the rest (message name, event time) carries over. */
+    fun copy(signal: Signal = this.signal, evidence: String = this.evidence, confidence: Double = this.confidence, messageName: String? = this.messageName, at: Int? = this.at) =
+        Suggestion(message, signal, evidence, confidence, messageName, at)
+
+    /** Capped at [Fill.THIN] because a field of the same message has nearly the same name ([Fill.sharedStem]); noted once. */
+    fun sameNameCapped() = copy(evidence = if (SAME_NAME in evidence) evidence else "$evidence · $SAME_NAME", confidence = minOf(confidence, Fill.THIN))
+
+    companion object { const val SAME_NAME = "same name as neighbouring bits" }
+}
 
 /**
  * Decodes what can be decoded without a person: the layout of every message (fields, counters, verified checksums,
@@ -22,7 +31,7 @@ object AutoDecode {
      */
     fun fromCommunity(store: FrameStore, known: (FrameStore.Message) -> DbcMessage?, community: List<Pair<String, Dbc>>): List<Suggestion> {
         val messages = store.messages
-        val asked = messages.filterTo(HashSet()) { message -> message.bus < 128 && message.data.isNotEmpty() && community.any { message.id in it.second.messages } }
+        val asked = messages.filterTo(HashSet()) { message -> !message.sent && message.data.isNotEmpty() && community.any { message.id in it.second.messages } }
         val ids = asked.mapTo(HashSet()) { it.id }
         val found = arrayOfNulls<List<Suggestion>>(messages.size)
         // an id's messages on all buses are loaded together, as they are compared (as in [run])
@@ -816,8 +825,7 @@ object AutoDecode {
         for ((n, members) in groups.withIndex()) for (i in members) {
             val old = suggestions[i]
             val others = members.filter { it != i }.joinToString { "%X bit %d".format(suggestions[it].message.id, suggestions[it].signal.start) }
-            suggestions[i] = Suggestion(old.message, old.signal.renamed("G${n + 1}_${old.signal.name}"),
-                "${old.evidence} · group ${n + 1}: moves with $others", 0.45)
+            suggestions[i] = old.copy(old.signal.renamed("G${n + 1}_${old.signal.name}"), "${old.evidence} · group ${n + 1}: moves with $others", 0.45)
         }
     }
 
@@ -839,7 +847,7 @@ object AutoDecode {
                 val note = " · event $number at %.1f s: changed together with ".format((at - store.firstTime) / FrameStore.TICKS_PER_SECOND.toDouble()) + if (to - from == 1) "one other field" else "${to - from} other fields"
                 for (k in from..to) {
                     val old = suggestions[moments[k].first]
-                    suggestions[moments[k].first] = Suggestion(old.message, old.signal.renamed("E${number}_${old.signal.name}"), old.evidence + note, 0.45, at = at)
+                    suggestions[moments[k].first] = old.copy(old.signal.renamed("E${number}_${old.signal.name}"), old.evidence + note, 0.45, at = at)
                 }
             }
             from = to + 1

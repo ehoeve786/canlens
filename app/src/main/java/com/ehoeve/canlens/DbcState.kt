@@ -106,9 +106,15 @@ class DbcState(
         val source = sourceBus(bus)
         if (source == PhoneSensors.PHONE_BUS) return PhoneSensors.DBC.messages[id]
         if (source == OpenpilotBus.BUS) return OpenpilotBus.DBC.messages[id]
-        return files.firstOrNull { it.bus == source && id in it.dbc.messages }?.dbc?.messages?.get(id)
-            ?: files.firstOrNull { it.bus == ALL_BUSES && id in it.dbc.messages }?.dbc?.messages?.get(id)
-            ?: unique()[id]
+        return owner(bus, id)?.dbc?.messages?.get(id)
+    }
+
+    /** The loaded DBC that defines message [id] for [bus]: the bus's own, else one for all buses, else the only one that defines it ([unique]). */
+    private fun owner(bus: Int, id: Int): LoadedDbc? {
+        val source = sourceBus(bus)
+        return files.firstOrNull { it.bus == source && id in it.dbc.messages }
+            ?: files.firstOrNull { it.bus == ALL_BUSES && id in it.dbc.messages }
+            ?: if (id in unique()) files.firstOrNull { id in it.dbc.messages } else null
     }
 
     private var uniqueOf: Pair<List<LoadedDbc>, Map<Int, DbcMessage>> = emptyList<LoadedDbc>() to emptyMap()
@@ -228,11 +234,7 @@ class DbcState(
     }
 
     /** How sure the decoding of a signal is: guess, plotted or confirmed; null when not said. */
-    fun status(bus: Int, id: Int, name: String): String? {
-        val source = sourceBus(bus)
-        return (files.firstOrNull { it.bus == source && id in it.dbc.messages } ?: files.firstOrNull { it.bus == ALL_BUSES && id in it.dbc.messages }
-            ?: files.firstOrNull { id in unique() && id in it.dbc.messages })?.dbc?.statuses?.get(id to name)
-    }
+    fun status(bus: Int, id: Int, name: String): String? = owner(bus, id)?.dbc?.statuses?.get(id to name)
 
     fun setStatus(message: FrameStore.Message, name: String, status: String?) {
         val index = indexFor(files, message)

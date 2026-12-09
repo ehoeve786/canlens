@@ -182,7 +182,8 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
-| (this PR) | Repo-wide cleanup, no behaviour change: dead `Naming.ask` gone, one `hex` encoder in `:core`, `Upload.kt` rate-limit and rejected-file logic written once, `FrameStore.frameAt` binary-searches its chunk, the merged-log bus check stops early. |
+| (this PR) | Copies and lookups written once, no behaviour change except named events keeping their DBC message name: `Suggestion.copy` / `sameNameCapped`, `Message.sent` / `carBus` (sent frames are bus 128 + car bus), `DbcMessage.changed`, `DbcState.owner` (bus's DBC, then all-bus, then the only one defining the id), one `Reconnecting` loop for the comma's chassis feed, its services and `DashKitWatch`. |
+| [#62](https://github.com/ehoeve786/canlens/pull/62) | Repo-wide cleanup, no behaviour change: dead `Naming.ask` gone, one `hex` encoder in `:core`, `Upload.kt` rate-limit and rejected-file logic written once, `FrameStore.frameAt` binary-searches its chunk, the merged-log bus check stops early. |
 | [#61](https://github.com/ehoeve786/canlens/pull/61) | `Signal.copy`: `renamed`, `withLayout` and the signal editor derive through it, so new `Signal` fields carry over. No behaviour change. |
 | [#60](https://github.com/ehoeve786/canlens/pull/60) | A MediaStore rescan no longer leaves a finished recording on the phone forever. Date modified and generation are not treated as new bytes; the phone copy goes only when a fresh hash matches GitHub's digest and the size is unchanged. A file left for the next pass is named with why. |
 | [#58](https://github.com/ehoeve786/canlens/pull/58) | DBC signal ranges `[min\|max]` are read and written back when a message is rewritten (rename, `/layout`, editor, new signal); before, they became `[0\|0]`. Redone from the unmerged `ccr-6b4f88f6-s32p8g` (deleted). |
