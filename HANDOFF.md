@@ -12,7 +12,8 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| (next) | not yet | — | **Skipped cleanups, part 3: one plot-key lookup, one selector lookup.** Behaviour fixes: export reads a saved suggestion's saved layout (it used the plotted one); the Message tab's plots and the correlation search see plotted suggestions; an event's paged fields plot only their own page; a suggestion uses the DBC's multiplexor when the DBC has one. |
+| (next) | not yet | — | **On-device test list** (owner's request via the Dispatcher, 2026-12-09): *On-device tests (PocketPilot)*, steps 0–17 for what emulator CI can't reach. Docs only; not run yet. Emulator CI plan proposed, waiting on the owner's answers. |
+| #65 | 2026-12-09 03:53 Z | `61b3b3e` | **Skipped cleanups, part 3: one plot-key lookup, one selector lookup.** Behaviour fixes: export reads a saved suggestion's saved layout (it used the plotted one); the Message tab's plots and the correlation search see plotted suggestions; an event's paged fields plot only their own page; a suggestion uses the DBC's multiplexor when the DBC has one. |
 | #64 | 2026-12-09 ≈03:50 Z | — | **Skipped cleanups, part 2: speed** (no change in results): one pass for all plotted signals, series passes that stop once superseded (signal editor keystrokes), parallel community DBC downloads, session file read off the main thread at startup. A log opened in the first fraction of a second after start could be replaced by the restored session (it was blocked before). |
 | #63 | 2026-12-09 03:46 Z | `c10602d` | **Skipped cleanups, part 1** (owner's go-ahead 2026-12-09; merge each when green): `Suggestion.copy` and `sameNameCapped` (named events now keep their DBC message name, the one behaviour change), `Message.sent` / `carBus`, `DbcMessage.changed`, `DbcState.owner`, one `Reconnecting` loop in `LiveState`. Next: part 2 speed (one-pass plot series, cancellable scans, parallel community downloads, session restore off the main thread), part 3 behaviour fixes (one plot-key lookup, one multiplexor lookup). |
 | #62 | 2026-12-09 02:19 Z | `7b747e9` | **Repo-wide cleanup** (owner's `/simplify repo wide`, 2026-12-09), no behaviour change: dead `Naming.ask` removed; a naming error message built once instead of through a thrown exception; one lowercase-hex encoder in `:core` (`hex`, used by uploads, `EspImage.sha256` and API tokens); the rate-limit test and the rejected-file bookkeeping in `Upload.kt` written once; `FrameStore.frameAt` binary-searches the chunk instead of walking back from its end (the Message tab on every cursor move; tested); the comma-or-DashKit check on merged logs stops at the first bus-2 frame instead of reading 50,000; Settings uses `Uploads.mib`; an unused import and a stale KDoc line gone. Left for separate PRs (they change behaviour or are wide): one `resolve(key)` for plot keys, one place for a paged signal's multiplexor, `Suggestion.copy`, sent-frame bus helpers, one DBC lookup chain, a shared reconnect loop, one-pass plot series, cancellable scans, parallel community downloads, startup session restore off the main thread. |
@@ -198,7 +199,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
   - Install that firmware the first time over Bluetooth from the DashPilot app. The old firmware's USB path is the one that fails.
 - **"A Bluetooth update is running" can stick** in the old firmware (fixed in the new one). An RTS reset clears it. On the comma, against the DashKit's serial port: TIOCMBIC DTR, TIOCMBIS RTS, 100 ms, TIOCMBIC RTS.
 - **The phone drops INFO logcat lines**, at least for the Samsung on Android 17. Log at WARN to see them, as `CANLensBle` does.
-- **CI is the only compile check** in cloud sessions: there is no local Android SDK. Push and read the check runs.
+- **Cloud sessions on the "Builds" environment** have the Android SDK (`/opt/android-sdk`) and build `:app` locally; no KVM, so no emulator. Other environments: CI is the only compile check.
 - **The DBCs disagree.** The joshwardell and owner layouts conflict on 0x212, 0x292 and 0x27D. Check any decode against a physical quantity before trusting it.
 - **`build.yml` has a stale comment:** it still mentions `app/lint-baseline.xml`, which was removed in #23.
 
@@ -243,6 +244,42 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 - **dashkitd hardening (TODO 2):** deploy it? A stricter "hold the port 15 s" version was already declined once.
 - **Where dashkitd's source should live (TODO 3):** this repo, DashPilot's, or a repo of its own.
 - **Pause *keep decoding* while the app is off screen?** Left out of #39 because it changes behaviour.
+
+### On-device tests (PocketPilot)
+
+Drafted 2026-12-09 (owner's request, relayed by the Dispatcher). They cover what the emulator tests in CI can't: real USB and Bluetooth links to the DashKit and the comma, real recordings, and uploads over the phone's own network. Run them with PocketPilot on the owner's phone: `screen.*`/`ui.*` for the app, `adb.query`/`adb.logs` for state and logcat, and `termux.run` for file and checksum checks. Not run yet.
+
+**Rules:**
+- Run only when the owner says they're free. Never while driving.
+- Steps marked **[owner]** need the owner at the car, with the car in Park.
+- No transmit (Send) and no firmware install unless the owner asks for that step by name.
+- Don't quote GPS positions or the VIN from logs anywhere.
+- Record the build (`versionName`), the time in UTC, and pass/fail with the evidence for each step in *What was done*.
+
+Paths: `D` = `/sdcard/Download/CANLens`, package `com.ehoeve.canlens`.
+
+| # | Step | Expected | Check |
+|---|---|---|---|
+| 0 | Install the newest `canlens.apk` from the `latest` release | Build matches the newest green `main` run | `adb.query` `cmd package list packages --show-versioncode com.ehoeve.canlens` → run number |
+| 1 | Cold start: `app.stop`, then `app.launch` | Messages tab shows, no crash dialog | `adb.logs` since launch: no `FATAL EXCEPTION` / `AndroidRuntime` for the package |
+| 2 | Open a known log: `/open` via the local API, or the file picker, on one older recording | Messages list fills; frame count equals the log's line count (candump) | `termux.run`: `zstdcat <file> \| grep -c '^('` = count shown in the app |
+| 3 | **[owner]** DashKit on USB-C, car awake: live sheet › DashKit USB | Frames stream; a recording starts at the first frame (*Record when a stream starts* on) | `D/dashkit/<recording>/can-log-dashkit-*.log.zst` exists; `adb.query` `dumpsys activity services com.ehoeve.canlens` shows `LiveService` running |
+| 4 | Let 3 run for 2 min, then Stop | File closed, no longer pending; `dashkit-log-*.log` beside it if the DashKit sent lines | `termux.run`: `zstd -t <file>` OK; `zstdcat \| tail -1` is a whole line; `ls -l` size > 0 |
+| 5 | **[owner]** Phone on the comma's Wi-Fi: live sheet › comma | Frames on buses 0–2 (and 3 from dashkitd); `comma-log-*.log` and `dashkit-log-*.log` beside the CAN log | Files in `D/comma/<recording>/`; the DashKit log has `mcp251xfd: busN health` about once a minute per bus |
+| 6 | Split: set Settings › Recordings to 25 MiB, keep 5 streaming until > 25 MiB (or replay a busy drive) | A second file starts in the same folder; the first is ≤ 25 MiB plus one batch | `ls -l`; both pass `zstd -t`; the last frame time of file 1 < the first of file 2 |
+| 7 | Stream timeout: stop the source's traffic (DashKit unplugged or car asleep) without pressing Stop | Stream stops itself after 10 min with no frames; service and wake lock go | `dumpsys activity services` no `LiveService`; `dumpsys power` no CANLens wake lock |
+| 8 | **[owner]** Bluetooth link (DashKit's USB on the comma): Send sheet, link only, no send | "Connected over Bluetooth" within 15 s | Local API `/ble` (read token): `linked: true`, steps end in connected; `adb.logs` tag `CANLensBle` at WARN |
+| 9 | Background the app (Home) for 30 s, then return | Link closed while away and reopened on return; state says why | `/ble` steps show close (left the screen) and a reconnect |
+| 10 | Upload on Wi-Fi: Settings › Recordings upload on, at home on unmetered Wi-Fi, no stream running | Within one job run: "uploaded N; deleted N from the phone"; *Waiting* empty | For each file: asset on `recordings*` in `canlens-logs` with the same size and `sha256` digest (cloud session: `gh api …/releases`); phone copy gone (`ls`) |
+| 11 | Verified delete: before 10, note `sha256sum` of each file | Phone copy deleted only for files whose digest matched | `termux.run` sums before = asset `digest` after |
+| 12 | Wi-Fi only: *Allow uploads over cellular* off, Wi-Fi off, a finished file present | Nothing uploads; the file stays in *Waiting* | `adb.query` `dumpsys jobscheduler com.ehoeve.canlens` shows the job's constraint UNMETERED, not satisfied |
+| 13 | Cellular: switch on, Wi-Fi off, not roaming | The job runs on mobile data and uploads | Settings status; `dumpsys jobscheduler` constraint changed to any network |
+| 14 | Busy/pending: start a recording, let the upload job run during it | Running recording isn't uploaded (uploads wait while a stream runs) | Settings *Waiting* names it; no asset of that name |
+| 15 | Local API: Settings › Local API on, read token from `D/api-token.txt` | `/status`, `/list` answer on `[::1]:62403`; a write path without the full token is refused | `termux.run` `curl -sg "http://[::1]:62403/status?t=$(cat $D/api-token.txt)"` → 200; `/rename` with the read token → 403 |
+| 16 | No *Read the screen* (removed in #49) | No chip; no `CAMERA` permission | `adb.query` `dumpsys package com.ehoeve.canlens \| grep CAMERA` → nothing |
+| 17 | Battery after a session: app closed 30 min | No CANLens wake lock, no running service | `device.battery_usage`; `dumpsys power` |
+
+Steps not to run here: firmware install through the comma (TODO 1, owner only) and any Send.
 
 ### Build and test
 
