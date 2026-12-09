@@ -15,6 +15,8 @@ android {
         // given -PversionCode, so it installs over a CI build only with a higher number
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = "0.1." + versionCode
+        // emulator tests (app/src/androidTest), run by CI's emulator job
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // The release key, when CI has one in its secrets (RELEASE_KEYSTORE is the path of the keystore file it writes).
@@ -53,6 +55,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
     buildFeatures { compose = true }
+    testOptions { animationsDisabled = true }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1,DEPENDENCIES,LICENSE*,NOTICE*}" } }
     // no baseline: any lint warning fails the lint job
     lint {
@@ -95,4 +98,11 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.core)
     implementation(variantOf(libs.zstd.jni) { artifactType("aar") })
     implementation(libs.commons.compress)
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

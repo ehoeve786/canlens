@@ -162,7 +162,8 @@ object Uploads {
         runCatching { jobs.schedule(jobInfo(context)) }.onFailure { say(context, "Couldn't schedule the upload: ${it.message}") }
     }
 
-    private fun jobInfo(context: Context): JobInfo {
+    /** Internal for the emulator tests, which read the network rule without a job running. */
+    internal fun jobInfo(context: Context): JobInfo {
         val extras = PersistableBundle().apply {
             putInt(NET_EXTRA, epoch(context))
             putInt(NET_CELL, if (allowCellular(context)) 1 else 0)

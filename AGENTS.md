@@ -43,7 +43,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │   ├── libs.versions.toml             # version catalog
 │   └── wrapper/                       # gradle-wrapper.jar + properties
 ├── .github/workflows/
-│   └── build.yml                      # :core:test, release APK, lint; publish canlens.apk on main
+│   └── build.yml                      # :core:test, release APK, lint, emulator tests; publish canlens.apk on main
 │
 ├── core/                              # pure Kotlin, no Android; unit-tested
 │   ├── build.gradle.kts
@@ -99,6 +99,11 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
     ├── build.gradle.kts               # lint: warningsAsErrors, no baseline; release signing
     ├── debug.keystore                 # public debug key (debug installs; not for release)
     ├── proguard-rules.pro
+    └── src/androidTest/java/com/ehoeve/canlens/   # emulator tests (CI job `emulator`, API 34)
+    │   ├── TestStore.kt               # MediaStore helpers: put/list/delete under Download/CANLens, waitFor
+    │   ├── AppScreensTest.kt          # launch + rotation, no Read the screen / CAMERA, log → Message tab → Decode everything report
+    │   ├── RecorderTest.kt            # real Recorder: size split (256 KiB in the test), zstd, pending, device log, every frame once
+    │   └── UploadQueueTest.kt         # RecordingUploader + real MediaStoreFiles vs a fake GitHub; job network rule
     └── src/main/
         ├── AndroidManifest.xml
         ├── java/com/ehoeve/canlens/
@@ -172,7 +177,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `core/.../Upload.kt` | Recordings upload: `RecordingUpload.wanted`, `verified` (name, size, `sha256` digest), `stale` (30 min), `FILE_ATTEMPTS`, `skippedStatus`; `GitHubReleases` (REST, `requirePrivate`); `RecordingUploader` (one pass: size and pending, re-hash, busy re-check, then delete; date and generation are not a change). |
 | `core/.../UploadRoute.kt` | Which network an upload may use. Default is unmetered Wi-Fi. Cellular allowed: a VPN if one is up, else validated unmetered Wi-Fi, else the job's validated non-roaming network. A null job network does not upload. |
 | `app/.../Uploads.kt` | `Uploads` (schedule, open files, stream pause, status, persisted 422 counts; the cellular switch reschedules the job), `MediaStoreFiles` (size from the fd, date and generation by column name; delete refuses only a new size or pending), `UploadJob`. |
-| `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; on `main`, publish `canlens.apk` to the `latest` release (`versionCode` = run number). |
+| `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; `emulator`: `:app:connectedDebugAndroidTest` on an API 34 `aosp_atd` x86_64 emulator (KVM, AVD snapshot cached by `actions/cache`; report, results and logcat as the `emulator-tests` artifact); on `main`, publish `canlens.apk` to the `latest` release (`versionCode` = run number). |
 
 Community DBC URLs (in `SignalState.COMMUNITY`): opendbc `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, joshwardell `Model3CAN.dbc`.
 
@@ -182,6 +187,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| (this PR) | Emulator tests in CI (`emulator` job, `app/src/androidTest`): launch and rotation, *Read the screen* gone (no `CAMERA`), a candump fixture through Messages › Message › Decode everything's report, the real `Recorder` (split, zstd, pending, device log), and the upload queue against a fake GitHub with the real `MediaStoreFiles` (verified delete, digest mismatch kept, pending/busy left, public repo refused, 422 tried 3 times, job network rule). `Recorder` takes `maxFileBytes` (tests use 256 KiB); `Uploads.jobInfo` is internal. Stale lint-baseline comment in `build.yml` fixed. |
 | [#65](https://github.com/ehoeve786/canlens/pull/65) | One lookup for a plot key and one for a paged message's selector (`AppModel.signalOf` / `messageOf`, `SignalState.selectorFor`): the Plots tab, the Message tab's plots, signal export, the correlation search and the local API read a key the same way (DBC first, then a plotted or suggested one). Fixes: export used a plotted suggestion's old layout after it was saved; the Message tab and correlation search ignored suggestions; an event's paged fields were plotted from every page. |
 | [#64](https://github.com/ehoeve786/canlens/pull/64) | Speed, no change in results: all plotted signals (Plots tab, Message tab plots, signal export) read in one pass (`FrameStore.series(requests)`); a series pass stops at the next chunk once its result is no longer wanted (`stop`, from the coroutine); the three community DBCs download at once; the session file is read off the main thread at startup (saving still waits for it). |
 | [#63](https://github.com/ehoeve786/canlens/pull/63) | Copies and lookups written once, no behaviour change except named events keeping their DBC message name: `Suggestion.copy` / `sameNameCapped`, `Message.sent` / `carBus` (sent frames are bus 128 + car bus), `DbcMessage.changed`, `DbcState.owner` (bus's DBC, then all-bus, then the only one defining the id), one `Reconnecting` loop for the comma's chassis feed, its services and `DashKitWatch`. |
@@ -240,7 +246,6 @@ No `TODO`/`FIXME` markers in the Kotlin sources (`XXX` in DBC text is the standa
 
 - An X Premium / Grok *subscription* does not include xAI API credits. Grok naming needs a key from [console.x.ai](https://console.x.ai).
 - Settings › **The car** is blank by default (`carName` in preferences) and is prepended to naming prompts when set. The owner’s working string has been `2023 Tesla Model Y RWD LFP`; it is not a repo default.
-- `.github/workflows/build.yml` still comments that lint warnings live in `app/lint-baseline.xml`. That file was removed in #23; lint is zero-warning, no baseline.
 
 **Not verified in this tree:** a Nov 30 session note that CAN id `0x7F0` (`COMMA_status`) was missing from a log. There is no `0x7F0` / `COMMA_status` message in the repo. `CommaStatus.kt` is comma *device* status over cereal, unrelated.
 
@@ -248,7 +253,7 @@ No `TODO`/`FIXME` markers in the Kotlin sources (`XXX` in DBC text is the standa
 
 - **Keep `AGENTS.md` and `HANDOFF.md` current: update them in the same commit as any change.** `HANDOFF.md` holds the status (branches, release, devices), the ordered to-do with acceptance criteria, and open questions; write both so any agent can pick up cold. This repo only. If the change is a bug fix, feature, or convention shift, adjust the relevant sections (history, files, gaps, commands) in that commit. Do not leave the notes stale.
 - Logic that can be unit-tested belongs in `:core`. Android, UI, and device I/O stay in `:app`.
-- Tests and local checks: `./gradlew :core:test :app:assembleDebug :app:lintDebug` (JDK 17). What needs the real phone, car, DashKit or comma is a numbered list in `HANDOFF.md` › *On-device tests (PocketPilot)*: run only when the owner says they're free, never while driving. Lint is `warningsAsErrors` / `abortOnError`, **no baseline**. Checks that only track Google/Maven version numbers are disabled.
+- Tests and local checks: `./gradlew :core:test :app:assembleDebug :app:lintDebug` (JDK 17). Emulator tests: `./gradlew :app:connectedDebugAndroidTest` with an emulator or device attached (needs KVM; CI's `emulator` job runs them; `:app:assembleDebugAndroidTest` only compiles them). Logic still goes in `:core` with a unit test; `androidTest` is for MediaStore, JobScheduler and the Compose screens. What needs the real phone, car, DashKit or comma is a numbered list in `HANDOFF.md` › *On-device tests (PocketPilot)*: run only when the owner says they're free, never while driving. Lint is `warningsAsErrors` / `abortOnError`, **no baseline**. Checks that only track Google/Maven version numbers are disabled.
 - Short commit messages and PR descriptions. Recent feature PRs (#23–#27) were **squash-merged** into `main`.
 - Release builds without `RELEASE_KEYSTORE` fail unless `-PallowDebugSignedRelease=true`. CI on this repo has the release key; forks do not.
 - Every push to `main` that passes build publishes [canlens.apk](https://github.com/ehoeve786/canlens/releases/download/latest/canlens.apk) on the `latest` release. Notes include the short SHA and `build N` (`github.run_number`).
