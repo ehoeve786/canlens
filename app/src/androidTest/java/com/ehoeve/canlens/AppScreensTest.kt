@@ -31,10 +31,18 @@ class AppScreensTest {
 
     @After fun cleanUp() { TestStore.delete(folder) }
 
-    /** The Messages screen's chips are there. Existence, not "displayed": on a cold first start (CI) "Open" was not yet reported as on screen. */
+    private fun has(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    /**
+     * The first screen: with no log, the start screen (Open logs, Live stream); with one (a session restored by an
+     * earlier test), the Messages chips.
+     */
     private fun messagesScreen() {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Live").fetchSemanticsNodes().isNotEmpty() }
-        for (chip in listOf("Open", "Live", "Decode")) compose.onNodeWithText(chip).assertExists()
+        compose.waitUntil(10_000) { has("Open logs") || has("Live") }
+        if (has("Open logs")) {
+            compose.onNodeWithText("Read a CAN bus").assertIsDisplayed()
+            compose.onNodeWithText("Live stream").assertExists()
+        } else for (chip in listOf("Open", "Live", "Decode")) compose.onNodeWithText(chip).assertExists()
     }
 
     @Test fun launchesAndSurvivesRotation() {
