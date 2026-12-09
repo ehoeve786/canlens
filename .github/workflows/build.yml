@@ -112,7 +112,7 @@ jobs:
       # first run only: boots once and saves a snapshot, which later runs start from
       - name: Create the emulator snapshot
         if: steps.avd-cache.outputs.cache-hit != 'true'
-        uses: ReactiveCircus/android-emulator-runner@e93c997dcab69054e999e3924af3d21c4a736e13 # v2.9.0
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.API_LEVEL }}
           target: aosp_atd
@@ -122,7 +122,7 @@ jobs:
           disable-animations: false
           script: echo "Snapshot saved for the cache."
       - name: Emulator tests
-        uses: ReactiveCircus/android-emulator-runner@e93c997dcab69054e999e3924af3d21c4a736e13 # v2.9.0
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.API_LEVEL }}
           target: aosp_atd
