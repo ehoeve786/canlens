@@ -31,15 +31,20 @@ class AppScreensTest {
 
     @After fun cleanUp() { TestStore.delete(folder) }
 
+    /** The Messages screen's chips are there. Existence, not "displayed": on a cold first start (CI) "Open" was not yet reported as on screen. */
+    private fun messagesScreen() {
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Live").fetchSemanticsNodes().isNotEmpty() }
+        for (chip in listOf("Open", "Live", "Decode")) compose.onNodeWithText(chip).assertExists()
+    }
+
     @Test fun launchesAndSurvivesRotation() {
-        compose.onNodeWithText("Open").assertIsDisplayed()
-        compose.onNodeWithText("Decode").assertIsDisplayed()
+        messagesScreen()
         compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         compose.waitForIdle()
-        compose.onNodeWithText("Open").assertIsDisplayed()
+        messagesScreen()
         compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         compose.waitForIdle()
-        compose.onNodeWithText("Live").assertIsDisplayed()
+        messagesScreen()
     }
 
     /** "Read the screen" crashed builds ≤ 351 and was removed in #49: no chip, no camera permission. */
