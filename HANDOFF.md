@@ -12,6 +12,7 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
+| (next) | not yet | — | **On-device run 1, continued** (owner parked, 2026-12-09 ≈16:02–16:10 local): steps 3, 4 (DashKit USB stream and recording), 10, 11, 13 (cellular upload of 14 files, digests 14/14, phone copies deleted) pass. *Allow uploads over cellular* is now on (owner's call). Docs only. |
 | #67 | 2026-12-09 21:17 Z | `96a29f5` | **Emulator tests in CI** (owner's request via the Dispatcher, 2026-12-09; smaller split in the test: owner's call). New `emulator` job: API 34 `aosp_atd` x86_64, KVM, AVD snapshot cached; runs `app/src/androidTest` (`AppScreensTest`, `RecorderTest`, `UploadQueueTest`). Defaults taken without an answer: *Read the screen* is checked as gone (no chip, no `CAMERA`); "report" is Decode everything › *Share a report*; the job runs on every push like build and lint, and does not gate publish. All 10 tests pass on GitHub (run 48404623318, `f5754d3`; the emulator job takes about 5 min). Fixes on the way: emulator action v2.9.0 had no `aosp_atd` (now v2.38.0); a fresh install opens on the start screen (*Open logs*, *Live stream*), not the Messages chips. |
 | #66 | 2026-12-09 20:49 Z | `1df3bdd` | **On-device test list** (owner's request via the Dispatcher, 2026-12-09): *On-device tests (PocketPilot)*, steps 0–17 for what emulator CI can't reach. Docs only; not run yet. Emulator CI plan proposed, waiting on the owner's answers. |
 | #65 | 2026-12-09 03:53 Z | `61b3b3e` | **Skipped cleanups, part 3: one plot-key lookup, one selector lookup.** Behaviour fixes: export reads a saved suggestion's saved layout (it used the plotted one); the Message tab's plots and the correlation search see plotted suggestions; an event's paged fields plot only their own page; a suggestion uses the DBC's multiplexor when the DBC has one. |
@@ -294,7 +295,17 @@ Steps not to run here: firmware install through the comma (TODO 1, owner only) a
 | 15 | ✅ | `/status` 200 with the read token; `/rename` with it 403 |
 | 16 | ✅ (indirect) | `appops` CAMERA at the default `ignore`; `dumpsys package` needs the owner's OK through `shell.exec`. The emulator test checks the same APK directly. |
 
-Found: **no `CANLensBle` lines in logcat, not even at WARN** (`adb.logs`, level V, grep `CANLensBle` / `DashKit`); only the app's `W/libc` lines appear. The `LinkLog` (Send sheet, `/ble`) is what to read on this phone. Not run yet: 3–7 (DashKit on USB-C, comma Wi-Fi), 10, 11, 13, 14 (uploads need Wi-Fi or the cellular switch), 17. A 36 MiB recording from 09:58 today waits for Wi-Fi.
+Found: **no `CANLensBle` lines in logcat, not even at WARN** (`adb.logs`, level V, grep `CANLensBle` / `DashKit`); only the app's `W/libc` lines appear. The `LinkLog` (Send sheet, `/ble`) is what to read on this phone. Not run yet: 5–7 (comma Wi-Fi, 25 MiB split, no-frames stop), 14 (needs a live source during an upload), 17 (restarted twice, cut short by the next test).
+
+**Run 1, continued — 16:02–16:10 local (23:02–23:10 Z):**
+
+| # | Result | Evidence |
+|---|---|---|
+| 3 | ✅ | DashKit on the phone's USB-C › live sheet › *DashKit over USB*: 13,417 frames in 4 s, recording `dashkit/can-log-dashkit-2026-12-09-160203/` started at the first frame; `canlens:live` partial wake lock held while streaming |
+| 4 | ✅ | after ≈2 min, Stop: "439518 frames kept"; file 3.6 MiB, `zstd -t` OK, 439,518 frames (= app), last line whole; `dashkit-log-…-160203.log` beside it (651 lines, `2026-12-09T16:02:04.037-07:00 S,0,98`); wake lock gone after Stop |
+| 13 | ✅ | owner's call: *Allow uploads over cellular* switched on (left on). The job's request went from WIFI + NOT_METERED to INTERNET + VALIDATED + NOT_ROAMING and it started at once on mobile data; the help text changed to "Uses Wi-Fi when it is available, and cellular otherwise" |
+| 10 | ✅ | 14 files, 126.4 MiB (the four comma drives of 07:34–09:58 and the 16:02 DashKit test) uploaded over cellular in ≈2 min; Settings: "Last: 16:09 uploaded 14; deleted 14 from the phone"; no recordings left under `comma/`, `dashkit/`, `merged/` |
+| 11 | ✅ | sha256 of each file taken in Termux before the pass = the asset's `digest` on the `recordings*` release, 14/14, sizes equal |
 
 ### Build and test
 
