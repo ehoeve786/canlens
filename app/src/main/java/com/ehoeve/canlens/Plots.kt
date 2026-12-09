@@ -56,6 +56,7 @@ import com.ehoeve.canlens.core.Analysis
 import com.ehoeve.canlens.core.FrameStore
 import com.ehoeve.canlens.core.Signal
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /** Lowest value first: the first colour is for "0 / off / none". */
@@ -145,12 +146,17 @@ fun PlotsScreen(model: AppModel) {
     val refresh = if (following || !live) revision else revision / 20
     val data by produceState(emptyList<PlotData>(), refresh, plots, dbcs, liveFrom) {
         value = withContext(Dispatchers.Default) {
-            plots.mapIndexedNotNull { position, key ->
+            val found = plots.mapIndexedNotNull { position, key ->
                 val message = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id } ?: return@mapIndexedNotNull null
                 // a DBC signal, or one Decode suggested and the DBC doesn't have yet
                 val saved = model.dbc.decoder(key.bus, key.id)?.let { d -> d.signals.firstOrNull { it.name == key.signal }?.let { d to it } }
                 val (decoder, signal) = saved ?: model.plot.unsaved[key] ?: return@mapIndexedNotNull null
-                PlotData(key, signal, decoder.name, store.series(message, decoder, signal, liveFrom), SIGNAL_COLORS[position % SIGNAL_COLORS.size])
+                Triple(position, key, Triple(message, decoder, signal))
+            }
+            // every plot in one pass over the frames
+            val series = store.series(found.map { it.third }, liveFrom, stop = { !isActive })
+            found.mapIndexed { i, (position, key, request) ->
+                PlotData(key, request.third, request.second.name, series[i], SIGNAL_COLORS[position % SIGNAL_COLORS.size])
             }
         }
     }

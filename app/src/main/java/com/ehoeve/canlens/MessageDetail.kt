@@ -68,6 +68,7 @@ import com.ehoeve.canlens.core.FrameStore
 import com.ehoeve.canlens.core.MessageShare
 import com.ehoeve.canlens.core.Signal
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 // ---- one message: bits, signals, plots
@@ -154,12 +155,14 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
     val liveFrom = if (following) ticks(view.start) else Int.MIN_VALUE
     val series by produceState<Map<PlotKey, FrameStore.Series>>(emptyMap(), if (following) revision else slow, plots, dbcs, liveFrom) {
         value = withContext(Dispatchers.Default) {
-            plots.mapNotNull { key ->
+            val found = plots.mapNotNull { key ->
                 val plotMessage = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id } ?: return@mapNotNull null
                 val plotDecoder = model.dbc.decoder(key.bus, key.id) ?: return@mapNotNull null
                 val signal = plotDecoder.signals.firstOrNull { it.name == key.signal } ?: return@mapNotNull null
-                key to store.series(plotMessage, plotDecoder, signal, liveFrom)
-            }.toMap()
+                key to Triple(plotMessage, plotDecoder, signal)
+            }
+            // every plot in one pass over the frames
+            found.map { it.first }.zip(store.series(found.map { it.second }, liveFrom, stop = { !isActive })).toMap()
         }
     }
     val trends by produceState("", payloads) { value = payloads?.let { held -> withContext(Dispatchers.Default) { Analysis.byteTrends(held) } } ?: "" }
