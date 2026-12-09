@@ -12,7 +12,8 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| (next) | not yet | — | **On-device test list** (owner's request via the Dispatcher, 2026-12-09): *On-device tests (PocketPilot)*, steps 0–17 for what emulator CI can't reach. Docs only; not run yet. Emulator CI plan proposed, waiting on the owner's answers. |
+| (next) | not yet | — | **Emulator tests in CI** (owner's request via the Dispatcher, 2026-12-09; smaller split in the test: owner's call). New `emulator` job: API 34 `aosp_atd` x86_64, KVM, AVD snapshot cached; runs `app/src/androidTest` (`AppScreensTest`, `RecorderTest`, `UploadQueueTest`). Defaults taken without an answer: *Read the screen* is checked as gone (no chip, no `CAMERA`); "report" is Decode everything › *Share a report*; the job runs on every push like build and lint, and does not gate publish. Compiled and linted in this session; first emulator run is on GitHub (no KVM here). |
+| #66 | not yet | — | **On-device test list** (owner's request via the Dispatcher, 2026-12-09): *On-device tests (PocketPilot)*, steps 0–17 for what emulator CI can't reach. Docs only; not run yet. Emulator CI plan proposed, waiting on the owner's answers. |
 | #65 | 2026-12-09 03:53 Z | `61b3b3e` | **Skipped cleanups, part 3: one plot-key lookup, one selector lookup.** Behaviour fixes: export reads a saved suggestion's saved layout (it used the plotted one); the Message tab's plots and the correlation search see plotted suggestions; an event's paged fields plot only their own page; a suggestion uses the DBC's multiplexor when the DBC has one. |
 | #64 | 2026-12-09 ≈03:50 Z | — | **Skipped cleanups, part 2: speed** (no change in results): one pass for all plotted signals, series passes that stop once superseded (signal editor keystrokes), parallel community DBC downloads, session file read off the main thread at startup. A log opened in the first fraction of a second after start could be replaced by the restored session (it was blocked before). |
 | #63 | 2026-12-09 03:46 Z | `c10602d` | **Skipped cleanups, part 1** (owner's go-ahead 2026-12-09; merge each when green): `Suggestion.copy` and `sameNameCapped` (named events now keep their DBC message name, the one behaviour change), `Message.sent` / `carBus`, `DbcMessage.changed`, `DbcState.owner`, one `Reconnecting` loop in `LiveState`. Next: part 2 speed (one-pass plot series, cancellable scans, parallel community downloads, session restore off the main thread), part 3 behaviour fixes (one plot-key lookup, one multiplexor lookup). |
@@ -201,7 +202,6 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 - **The phone drops INFO logcat lines**, at least for the Samsung on Android 17. Log at WARN to see them, as `CANLensBle` does.
 - **Cloud sessions on the "Builds" environment** have the Android SDK (`/opt/android-sdk`) and build `:app` locally; no KVM, so no emulator. Other environments: CI is the only compile check.
 - **The DBCs disagree.** The joshwardell and owner layouts conflict on 0x212, 0x292 and 0x27D. Check any decode against a physical quantity before trusting it.
-- **`build.yml` has a stale comment:** it still mentions `app/lint-baseline.xml`, which was removed in #23.
 
 ### TODO (ordered; each with when it was raised and when it is done)
 
@@ -220,8 +220,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
    - Done when: a recording with the DashKit unplugged shows whether 0x27D is still there, and the source is written in *Charging-limit findings*.
 6. **Fix or drop the 0x29D current scale** (found 2026-12-07 02:20 Z).
    - Done when: against a recording with a known charger output, `CP_evseOutputDcCurrent` matches pack current within 2 %, or the signal is marked unreliable in the DBC.
-7. **Fix the stale comment in `build.yml`** (stale since #23, merged 2026-11-30 17:08 Z).
-   - Done when: the comment no longer mentions `app/lint-baseline.xml`, CI is green, and the gap is removed from `AGENTS.md`.
+7. ~~**Fix the stale comment in `build.yml`**~~ **Done 2026-12-09** with the emulator tests (stale since #23).
 8. ~~**Keep the phone on the latest build**~~ **Done 2026-12-08 ≈03:2x Z:** `0.1.368` (#49) installed, read through PocketPilot by the coordinating session. Raised 2026-12-07 ≈16:15 Z. Install the newest `canlens.apk` again before testing any later app change.
 9. **Check the three recording files on a drive** (raised 2026-12-08 ≈14:00 Z, after the build with this change is installed). Owner only.
    - Done when: a recording through the comma has `can-log-comma-<time>.log.zst`, `comma-log-<time>.log` and `dashkit-log-<time>.log` in one folder; the DashKit log has one `mcp251xfd: busN health` line a minute per bus for the whole drive; the CAN log opens in CANLens as before.
@@ -292,7 +291,7 @@ Steps not to run here: firmware install through the comma (TODO 1, owner only) a
   - Lint uses `warningsAsErrors` with no baseline.
   - Release builds need `RELEASE_KEYSTORE`, or `-PallowDebugSignedRelease=true`.
 - **CI** (`.github/workflows/build.yml`):
-  - On every push: `:core:test` plus the release APK, and `:app:lintDebug`.
+  - On every push: `:core:test` plus the release APK, `:app:lintDebug`, and `emulator` (`:app:connectedDebugAndroidTest` on API 34; the `emulator-tests` artifact has the report and logcat).
   - On `main`: publishes `canlens.apk` to the `latest` release, with `versionCode` = run number.
 - **Logic** that can be tested belongs in `:core`, with a test in `core/src/test/...`.
 - **Docs:** keep `AGENTS.md` current in the same commit as any change.

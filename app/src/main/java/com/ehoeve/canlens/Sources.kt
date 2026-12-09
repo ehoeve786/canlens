@@ -122,10 +122,10 @@ class Recorder(
     private val source: String,
     private val onFile: (folder: String, name: String, uri: Uri) -> Unit = { _, _, _ -> },
     private val onEnd: (problem: String?) -> Unit = {},
+    /** A new file of the recording starts once the current one holds this many compressed bytes (Settings › Recordings; tests set less). */
+    private val maxFileBytes: Long = RecordingUpload.splitBytes(Uploads.splitMiB(context)),
 ) : Closeable {
     private val clock = Clock()
-    /** A new file of the recording starts once the current one holds this many compressed bytes (Settings › Recordings). */
-    private val maxFileBytes = RecordingUpload.splitBytes(Uploads.splitMiB(context))
     val firstName = fileName()
     val folder = "$source/" + firstName.removeSuffix(".log.zst")
 
