@@ -147,7 +147,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `core/.../Fill.kt` | Validates “Fill in the bits” proposals; few-frames/flips cap (0.3); thin/once/edge cap (0.4); `sharedStem`. |
 | `core/.../Naming.kt` | Provider clients and fallback chain (Claude, Grok, Gemini, OpenRouter, Mistral, Custom). |
 | `core/.../FrameStore.kt` | In-order frame buffer (off-heap chunks), one writer, many readers. |
-| `core/.../Dbc.kt` | DBC parse/write, signals, mux, value names, statuses. A signal's `[min\|max]` is kept (`Signal.min`/`max`, null for `[0\|0]`) through rename, `withLayout`, the signal editor and a rewritten message. |
+| `core/.../Dbc.kt` | DBC parse/write, signals, mux, value names, statuses. A signal's `[min\|max]` is kept (`Signal.min`/`max`, null for `[0\|0]`) through rename, `withLayout`, the signal editor and a rewritten message: all three derive through `Signal.copy`, so a field added to `Signal` carries over by default. |
 | `core/.../Analysis.kt` | Value/correlation search and layout guesses. |
 | `core/.../Tx.kt` | Transmit safety: Park, critical messages, send-once confirmation text. |
 | `core/.../Live.kt` | comma discovery / ZeroMQ; dashkitd TCP candump (port 62401). |

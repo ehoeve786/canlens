@@ -21,12 +21,19 @@ class Signal(
 
     private val lastByte = if (littleEndian) (start + size - 1) / 8 else start / 8 + (size - (start % 8 + 1) + 7).coerceAtLeast(0) / 8
 
-    /** The same field under another name: sign, scale, range, unit, page and value names kept. */
-    fun renamed(name: String) = Signal(name, start, size, littleEndian, signed, factor, offset, unit, muxValue, isMultiplexor, min, max).also { it.valueNames = valueNames }
+    /** This signal with the given fields changed; everything else, the range and value names included, carries over. */
+    fun copy(
+        name: String = this.name, start: Int = this.start, size: Int = this.size, littleEndian: Boolean = this.littleEndian,
+        signed: Boolean = this.signed, factor: Double = this.factor, offset: Double = this.offset, unit: String = this.unit,
+        muxValue: Int = this.muxValue, isMultiplexor: Boolean = this.isMultiplexor,
+    ) = Signal(name, start, size, littleEndian, signed, factor, offset, unit, muxValue, isMultiplexor, min, max).also { it.valueNames = valueNames }
 
-    /** The same signal with a new bit layout. Name, unit, range, page, multiplexor and value names stay. */
+    /** The same field under another name. */
+    fun renamed(name: String) = copy(name = name)
+
+    /** The same signal with a new bit layout. */
     fun withLayout(start: Int, size: Int, littleEndian: Boolean, signed: Boolean, factor: Double, offset: Double) =
-        Signal(name, start, size, littleEndian, signed, factor, offset, unit, muxValue, isMultiplexor, min, max).also { it.valueNames = valueNames }
+        copy(start = start, size = size, littleEndian = littleEndian, signed = signed, factor = factor, offset = offset)
 
     /** Whether a payload of [length] bytes holds the whole signal. */
     fun fits(length: Int) = lastByte < length
