@@ -1,8 +1,8 @@
 # Handoff
 
-Last updated: 2026-12-09 22:35 Z.
+Last updated: 2026-12-09 23:50 Z.
 
-Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `51ebac0` (#47). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
+Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `2885494` (#69). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
 **Start here:** read *Current state*, then *TODO*, then *Open questions*. `AGENTS.md` is the code map; this file is the status. Update both after every piece of work, in the same commit.
 
@@ -51,11 +51,12 @@ The rest of #22–#33 is in `AGENTS.md`.
 
 ### Current state
 
-**Repo and releases** (CANLENS Bot recheck 2026-12-07 17:32–17:41 Z; fetched again at this commit):
-- No open PRs at the recheck, and none at this commit.
+**Repo and releases** (checked 2026-12-09 ≈23:35 Z; older checks below):
+- 2026-12-09 ≈23:35 Z: `main` is `2885494` (#69). Remote branches: `main` and `ccr-7aab56b4-sitg54` (a cloud session re-created it on 2026-12-09 for this docs change; delete it once merged).
+- 2026-12-07 recheck: no open PRs.
 - Recheck: `main` at `aad5e5e` (#46). Build and lint success; publish success (latest APK then build 344, published 15:36 Z). No repo change, no branch delete, no device access. The owner then asked to record this bot's repo work and when.
 - Fetch at this commit: `main` is `51ebac0` (#47, merged 16:20 Z). Build, lint, and publish success. Build 351 is on the `latest` release as [`canlens.apk`](https://github.com/ehoeve786/canlens/releases/download/latest/canlens.apk) (asset updated 16:23 Z). #46 and #47 changed only docs, so the app code is still build 334 (`8085193`, #45).
-- Remote branches: only `main` (checked 2026-12-08 ≈19:15 Z). The owner deleted the other five that day: the merged `ccr-0918968a-xphauy`, `ccr-7aab56b4-sitg54` and `ccr-82b55d4b-k90n1k`; `ccr-6b4f88f6-s32p8g` (DBC `[min\|max]`, redone as #58); and `cursor/tesla-layout-corrections-0f22` (closed PR #29, not revived; its layouts are in *Charging-limit findings* › *Layouts from the closed PR #29*). A cloud session can't delete branches (HTTP 403 from the API and from `git push --delete`).
+- Remote branches on 2026-12-08 ≈19:15 Z: only `main`. The owner deleted the other five that day: the merged `ccr-0918968a-xphauy`, `ccr-7aab56b4-sitg54` and `ccr-82b55d4b-k90n1k`; `ccr-6b4f88f6-s32p8g` (DBC `[min\|max]`, redone as #58); and `cursor/tesla-layout-corrections-0f22` (closed PR #29, not revived; its layouts are in *Charging-limit findings* › *Layouts from the closed PR #29*). A cloud session can't delete branches (HTTP 403 from the API and from `git push --delete`).
 
 **Devices** (comma and DashKit last checked 2026-12-09 22:31 Z over SSH):
 - **2026-12-09 ≈21:25 Z:** the phone runs `versionCode` 445 = `96a29f5` (#67), installed by the owner; read through PocketPilot (`cmd package list packages --show-versioncode`).
@@ -64,8 +65,8 @@ The rest of #22–#33 is in `AGENTS.md`.
 - The comma runs dashkitd with the #44 protocol (sha256 `524c4f4f…`, unchanged since 2026-12-07 00:31 Z). It last booted 2026-12-09 ≈19:55 Z (uptime 9356 s at 22:31 Z).
 - The DashKit's firmware:
   - 2026-12-07 15:06 Z: it ran the fixed firmware, `V,Dec  7 2026 01:35:00` (dashkit-firmware #14, `c6e62a3`, from `36429f8`). The owner flashed it over Bluetooth from the DashPilot app (owner, via the Dispatcher).
-  - 2026-12-09 22:31 Z: it runs a later build, `V,Dec  9 2026 15:42:58`. How that build was installed (Bluetooth or through the comma) is not known here.
-- No comma install has been confirmed to succeed yet.
+  - 2026-12-09 22:31 Z: it runs `V,Dec  9 2026 15:42:58`. The owner installed that build **through the comma with CANLens** (owner, via the Dispatcher, 2026-12-09 23:33 Z), some time before 22:31 Z.
+- The first comma install on the fixed firmware succeeded per the owner. Its details (step log, boot `G` line, reset reason, `running` / `last_invalid`) were not captured: dashkitd keeps no log on the comma, and the comma rebooted at ≈19:55 Z. A recording that spans the install would have them in its `dashkit-log-<time>.log` (uploaded to `canlens-logs`); not checked.
 
 **How to check the devices** (needs SSH to the comma or the phone on its Wi-Fi):
 - dashkitd version: on the comma, `sha256sum /data/tools/dashkitd.py`, and compare with the table in *dashkitd.py on the comma*.
@@ -199,9 +200,9 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 
 ### Known bugs and gotchas
 
-- **The first comma install failed** (2026-12-07 ≈00:31 Z (Dispatcher)). The whole image was K-acked, no `O` line came, and the DashKit came back on its old build. DashPilot's diagnosis: the USB update runs in a task with a 3 KB stack that probably overflows in `esp_ota_end`. Reopening the port within 10 s of the restart can also reset the DashKit into a rollback.
+- **The first comma install failed** (history; fixed) (2026-12-07 ≈00:31 Z (Dispatcher)). The whole image was K-acked, no `O` line came, and the DashKit came back on its old build. DashPilot's diagnosis: the USB update runs in a task with a 3 KB stack that probably overflows in `esp_ota_end`. Reopening the port within 10 s of the restart can also reset the DashKit into a rollback.
   - The fixed firmware has the update in an 8 KB task, the boot line, and a flushed `O` line. It is on DashPilot's `dashkit-firmware` branch `fix/usb-ota-stack-and-boot-log` @ `36429f8` (≈2026-12-07 01:36 Z (Dispatcher)).
-  - Install that firmware the first time over Bluetooth from the DashPilot app. The old firmware's USB path is the one that fails.
+  - The fix was flashed over Bluetooth (running 2026-12-07 15:06 Z, `V,Dec  7 2026 01:35:00`), and the next build went on through the comma (2026-12-09). Firmware from before the fix must still go over Bluetooth first.
 - **"A Bluetooth update is running" can stick** in the old firmware (fixed in the new one). An RTS reset clears it. On the comma, against the DashKit's serial port: TIOCMBIC DTR, TIOCMBIS RTS, 100 ms, TIOCMBIC RTS.
 - **The phone drops the app's logcat lines**, at least for the Samsung on Android 17: INFO since 2026-12-04, and on 2026-12-09 (build 445) `CANLensBle` WARN lines did not show either. Read the Bluetooth link from `LinkLog` (Send sheet › *Show the Bluetooth link log*, or `/ble`).
 - **Cloud sessions on the "Builds" environment** have the Android SDK (`/opt/android-sdk`) and build `:app` locally; no KVM, so no emulator. Other environments: CI is the only compile check.
@@ -209,8 +210,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 
 ### TODO (ordered; each with when it was raised and when it is done)
 
-1. **A comma install through CANLens on the fixed firmware** (raised 2026-12-07 before 01:44 Z). The first half is done: the fixed firmware went on over Bluetooth (running 2026-12-07 15:06 Z, `V,Dec  7 2026 01:35:00`), and the DashKit has since moved to `V,Dec  9 2026 15:42:58` (seen 2026-12-09 22:31 Z). Still to do: install a later build with CANLens (live sheet › comma › *Install firmware through the comma*). That checks the boot `G` line, the reset reason, `running` / `last_invalid`, and that the whole flow completes.
-   - Done when: every step reaches ✓ through "Still up", the boot line names the written slot, `app confirmed valid` appears, and the `V` line shows the new build 30 s later. If it fails, attach *Share log* to the report.
+1. ~~**A comma install through CANLens on the fixed firmware**~~ **Done 2026-12-09, before 22:31 Z** (raised 2026-12-07 before 01:44 Z): `V,Dec  9 2026 15:42:58` installed through the comma with CANLens, succeeded per the owner. Details not captured (see *Current state* › Devices). The next comma install should keep *Share log* as the record.
 2. **dashkitd hardening** (raised 2026-12-07 before 01:31 Z; needs the owner's yes before it is deployed):
    - hold the other writers (sport_kd etc.) during the transfer;
    - wait at least 15 s after the restart before reopening the port, and reopen without toggling DTR/RTS;
@@ -241,6 +241,8 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
    - `owner/..`
    - `MAX_PAGES`
    - Done when: each is fixed or explicitly declined.
+13. **Commit the charging script as `tools/charge.py`** (raised 2026-12-09 ≈23:35 Z). Use the mux-layout version (*Analysis tooling*); the phone's copy has the wrong 0x312 layout.
+   - Done when: `tools/charge.py` is in the repo, reproduces the 6→7 flip values above on `can-log-comma-2026-12-06-192735`, and `AGENTS.md` lists it.
 
 ### Open questions (waiting on the owner)
 
@@ -309,6 +311,23 @@ Found: **no `CANLensBle` lines in logcat, not even at WARN** (`adb.logs`, level 
 | 10 | ✅ | 14 files, 126.4 MiB (the four comma drives of 07:34–09:58 and the 16:02 DashKit test) uploaded over cellular in ≈2 min; Settings: "Last: 16:09 uploaded 14; deleted 14 from the phone"; no recordings left under `comma/`, `dashkit/`, `merged/` |
 | 11 | ✅ | sha256 of each file taken in Termux before the pass = the asset's `digest` on the `recordings*` release, 14/14, sizes equal |
 
+### Analysis tooling
+
+The charging analysis used a Python script that is **not in git** (TODO 13).
+- **Phone copy:** Termux `~/charge.py` on the owner's phone. It decodes 0x312 with the flat (wrong) layout. Do not trust its 0x312 columns.
+- **Rebuilt copy:** made in cloud session `session_01EesRiq95MgovWqEXyjxRAJ`, in its scratchpad (cleared when that container goes). It uses the mux layout (page 0 / page 1) and reads plain or `.zst` candump. Checked against the 2026-12-06 values: minPack 35.0 °C, heat target 39.25 °C, maxPack 44.8 °C at the 6→7 flip.
+- **What it does:** `charge.py <can-log-comma-*.log.zst> [bin_seconds]` reads `can1` (the vehicle bus in comma recordings) and prints, per time bin:
+  - 0x132 pack V / I and power;
+  - 0x212 chgPowerAvailable;
+  - 0x292 instChargePowerCapability and SoC;
+  - 0x27D and 0x29D (both suspect);
+  - 0x312 (page 0 min/max pack and inlet heat target, page 1 heat-cell target);
+  - 0x332 brick TMin/TMax;
+  - 0x3A1 heater target;
+  - 0x472 mode, user mode, voltageRegCurrentTarget, vehicle DC limit.
+  Then it lists every enum change and the distinct raw 0x27D / 0x472 frames. Layouts are in *Charging-limit findings*.
+- **Recordings:** most are no longer on the phone. Fetch them from `ehoeve786/canlens-logs` (*Recordings storage*).
+
 ### Build and test
 
 - **Locally, with JDK 17:**
@@ -328,6 +347,13 @@ Found: **no `CANLensBle` lines in logcat, not even at WARN** (`adb.logs`, level 
 - **Cloud sessions:** Google's Maven is blocked, so `:app` can't build locally. `:core:test` runs in a copy of the project with only `:core` in its settings (the Kotlin JVM plugin and JUnit come from Maven Central, which can rate-limit: retry). CI is the check for `:app`.
 - **Which build a phone runs:** `versionName` is `0.1.<build>` (`versionCode` = CI run number); the `latest` release notes name the build and commit.
 - **Getting the APK:** after a green build of `main`, download the `canlens.apk` asset of the `latest` release (`gh api repos/ehoeve786/canlens/releases/tags/latest`). The release notes give the commit and build number.
+
+### Related repos
+
+- `dashkit-firmware` #14 (`c6e62a3`, from `36429f8`): the 8 KB OTA task and the `fw_update` / boot `G` lines that `FirmwareLog` and the install steps read.
+- DashPilot #34: the dash's "Limited by" uses the 0x472 / 0x312 / 0x332 findings above.
+- dashkitd (`/data/tools/dashkitd.py` on the comma): the 62401 feed and the 62402 install port this app talks to. In no repo yet (TODO 3).
+- `ehoeve786/canlens-logs` (private): where recordings are uploaded (*Recordings storage*).
 
 ### Working rules
 - Pushes, PRs, merges, deletes and firmware flashing need the owner's confirmation in the owning session; relayed approvals don't count.
