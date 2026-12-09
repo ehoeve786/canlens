@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-09.
+Last updated: 2026-12-09 22:35 Z.
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `51ebac0` (#47). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -57,13 +57,15 @@ The rest of #22–#33 is in `AGENTS.md`.
 - Fetch at this commit: `main` is `51ebac0` (#47, merged 16:20 Z). Build, lint, and publish success. Build 351 is on the `latest` release as [`canlens.apk`](https://github.com/ehoeve786/canlens/releases/download/latest/canlens.apk) (asset updated 16:23 Z). #46 and #47 changed only docs, so the app code is still build 334 (`8085193`, #45).
 - Remote branches: only `main` (checked 2026-12-08 ≈19:15 Z). The owner deleted the other five that day: the merged `ccr-0918968a-xphauy`, `ccr-7aab56b4-sitg54` and `ccr-82b55d4b-k90n1k`; `ccr-6b4f88f6-s32p8g` (DBC `[min\|max]`, redone as #58); and `cursor/tesla-layout-corrections-0f22` (closed PR #29, not revived; its layouts are in *Charging-limit findings* › *Layouts from the closed PR #29*). A cloud session can't delete branches (HTTP 403 from the API and from `git push --delete`).
 
-**Devices** (comma and DashKit last checked 2026-12-07 ≈02:07 Z; not rechecked since):
+**Devices** (comma and DashKit last checked 2026-12-09 22:31 Z over SSH):
 - **2026-12-09 ≈21:25 Z:** the phone runs `versionCode` 445 = `96a29f5` (#67), installed by the owner; read through PocketPilot (`cmd package list packages --show-versioncode`).
 - **2026-12-08 ≈18:45 Z:** the phone runs `versionCode` 405 = `499da22` (#56), read through PocketPilot (`cmd package list packages --show-versioncode`). Build 395 (#54) was installed at ≈17:15 Z before that.
 - Before: the owner's phone had CANLens `0.1.368` (`versionName` = `0.1.<build>`), i.e. build 368 = `e7d2185` (#49), installed 2026-12-08 ≈03:2x Z. Read by the coordinating session through PocketPilot; not checked here. It no longer has *Read the screen*, which crashed builds ≤ 351.
-- The comma runs dashkitd with the #44 protocol, loaded at the 2026-12-07 ≈02:05 Z reboot.
-- The DashKit runs its old build, `V,Dec  3 2026 22:46:48`. The fixed firmware has not been installed.
-- No comma install has succeeded yet.
+- The comma runs dashkitd with the #44 protocol (sha256 `524c4f4f…`, unchanged since 2026-12-07 00:31 Z). It last booted 2026-12-09 ≈19:55 Z (uptime 9356 s at 22:31 Z).
+- The DashKit's firmware:
+  - 2026-12-07 15:06 Z: it ran the fixed firmware, `V,Dec  7 2026 01:35:00` (dashkit-firmware #14, `c6e62a3`, from `36429f8`). The owner flashed it over Bluetooth from the DashPilot app (owner, via the Dispatcher).
+  - 2026-12-09 22:31 Z: it runs a later build, `V,Dec  9 2026 15:42:58`. How that build was installed (Bluetooth or through the comma) is not known here.
+- No comma install has been confirmed to succeed yet.
 
 **How to check the devices** (needs SSH to the comma or the phone on its Wi-Fi):
 - dashkitd version: on the comma, `sha256sum /data/tools/dashkitd.py`, and compare with the table in *dashkitd.py on the comma*.
@@ -207,7 +209,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 
 ### TODO (ordered; each with when it was raised and when it is done)
 
-1. **First install of the fixed DashKit firmware, then a comma install through CANLens** (raised 2026-12-07 before 01:44 Z). Owner only: the first install goes over Bluetooth from the DashPilot app, because the old firmware's USB path is the one that fails. Then install a later build with CANLens: live sheet › comma › *Install firmware through the comma*.
+1. **A comma install through CANLens on the fixed firmware** (raised 2026-12-07 before 01:44 Z). The first half is done: the fixed firmware went on over Bluetooth (running 2026-12-07 15:06 Z, `V,Dec  7 2026 01:35:00`), and the DashKit has since moved to `V,Dec  9 2026 15:42:58` (seen 2026-12-09 22:31 Z). Still to do: install a later build with CANLens (live sheet › comma › *Install firmware through the comma*). That checks the boot `G` line, the reset reason, `running` / `last_invalid`, and that the whole flow completes.
    - Done when: every step reaches ✓ through "Still up", the boot line names the written slot, `app confirmed valid` appears, and the `V` line shows the new build 30 s later. If it fails, attach *Share log* to the report.
 2. **dashkitd hardening** (raised 2026-12-07 before 01:31 Z; needs the owner's yes before it is deployed):
    - hold the other writers (sport_kd etc.) during the transfer;
