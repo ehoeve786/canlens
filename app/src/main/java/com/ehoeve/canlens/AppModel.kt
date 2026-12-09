@@ -296,9 +296,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val (from, to) = markWindow(window)
         export(uri) { out ->
             val found = keys.mapNotNull { key ->
-                val message = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id } ?: return@mapNotNull null
-                // a plotted Decode suggestion isn't in a DBC yet: it goes along as plotted
-                val (decoder, signal) = plot.unsaved[key] ?: dbc.decoder(key.bus, key.id)?.let { d -> d.signals.firstOrNull { it.name == key.signal }?.let { d to it } } ?: return@mapNotNull null
+                val message = messageOf(key) ?: return@mapNotNull null
+                // as the Plots tab reads it: the DBC's, else a plotted or suggested one not saved yet
+                val (decoder, signal) = signalOf(key) ?: return@mapNotNull null
                 "${key.bus}:${hexId(key.id)}:${key.signal}" to Triple(message, decoder, signal)
             }
             // every signal in one pass over the frames
@@ -360,12 +360,20 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * The message and signal [key] stands for: from the DBCs, else plotted unsaved, else one of Decode's suggestions
      * (a paged one with its message's selector). [saved]: whether it is the DBCs'.
      */
+    /** A Decode suggestion as a DBC message of its own, with its message's page selector when it is paged: read only on its page. */
+    private fun unsavedMessage(s: Suggestion): DbcMessage {
+        val selector = if (s.signal.muxValue < 0) null else signals.selectorFor(s.message)?.takeIf { it.name != s.signal.name }
+        return DbcMessage(s.message.id, "NEW_${hexId(s.message.id)}", s.message.data.size, listOfNotNull(selector, s.signal))
+    }
+
+    /** The store's message [key] names, or null when the log has none. */
+    fun messageOf(key: PlotKey): FrameStore.Message? = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id }
+
     fun signalOf(key: PlotKey): Triple<DbcMessage, Signal, Boolean>? {
         dbc.decoder(key.bus, key.id)?.let { d -> d.signals.firstOrNull { it.name == key.signal }?.let { return Triple(d, it, true) } }
         plot.unsaved[key]?.let { return Triple(it.first, it.second, false) }
         val s = signals.autoResults.firstOrNull { it.message.bus == key.bus && it.message.id == key.id && it.signal.name == key.signal } ?: return null
-        val selector = if (s.signal.muxValue < 0) null else signals.autoResults.firstOrNull { it.message === s.message && it.signal.isMultiplexor }?.signal
-        return Triple(DbcMessage(s.message.id, "NEW_${hexId(s.message.id)}", s.message.data.size, listOfNotNull(selector, s.signal)), s.signal, false)
+        return Triple(unsavedMessage(s), s.signal, false)
     }
 
     /**
@@ -810,7 +818,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val index = HashMap<PlotKey, Int>()
         for (key in keys) {
             val (decoder, signal) = signalOf(key) ?: continue
-            val message = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id } ?: continue
+            val message = messageOf(key) ?: continue
             index[key] = requests.size
             requests += Triple(message, decoder, signal)
         }
@@ -958,7 +966,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         plot.unsaved.clear()
         for (s in fields) {
             val key = PlotKey(s.message.bus, s.message.id, s.signal.name)
-            plot.unsaved[key] = DbcMessage(s.message.id, "NEW_${hexId(s.message.id)}", s.message.data.size, listOf(s.signal)) to s.signal
+            plot.unsaved[key] = unsavedMessage(s) to s.signal
             plot.keys += key
         }
         trace.cursor = at

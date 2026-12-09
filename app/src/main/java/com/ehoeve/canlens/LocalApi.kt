@@ -238,7 +238,7 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
                 val out = JSONObject()
                 for (k in model.plotList(query["keys"].orEmpty())?.first.orEmpty()) {
                     val (decoder, signal) = model.signalOf(k) ?: run { out.put(key(k), JSONObject.NULL); null } ?: continue
-                    val message = store.messages.firstOrNull { it.bus == k.bus && it.id == k.id } ?: continue
+                    val message = model.messageOf(k) ?: continue
                     val series = store.series(message, decoder, signal, from, to)
                     val points = JSONArray()
                     for (i in 0 until series.size) {
@@ -276,7 +276,7 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
                 val k = model.plotList(query["key"].orEmpty())?.first?.singleOrNull() ?: throw IOException("key=bus:id:signal wanted")
                 val name = query["name"].orEmpty()
                 if (!Regex("[A-Za-z_]\\w*").matches(name)) throw IOException("name: letters, digits and _, not starting with a digit")
-                val message = store.messages.firstOrNull { it.bus == k.bus && it.id == k.id } ?: throw IOException("${key(k)}: message not in the open data")
+                val message = model.messageOf(k) ?: throw IOException("${key(k)}: message not in the open data")
                 val (_, signal, saved) = model.signalOf(k) ?: throw IOException("${key(k)}: no such signal")
                 val values = query["values"]?.split(',')?.mapNotNull { v -> v.substringBefore(':').trim().toLongOrNull()?.let { it to v.substringAfter(':').trim() } }?.toMap()
                 val renamed = signal.renamed(name).also { s -> if (values != null) s.valueNames = values }
@@ -323,7 +323,7 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
     private fun layout(query: Map<String, String>, format: (PlotKey) -> String): JSONObject {
         val k = model.plotList(query["key"].orEmpty())?.first?.singleOrNull() ?: throw IOException("key=bus:id:signal wanted")
         val label = format(k)
-        val frame = model.store.messages.firstOrNull { it.bus == k.bus && it.id == k.id } ?: throw IOException("$label: message not in the open data")
+        val frame = model.messageOf(k) ?: throw IOException("$label: message not in the open data")
         val (decoder, signal) = model.dbc.loadedSignal(k.bus, k.id, k.signal) ?: throw IOException("$label: not a signal in a loaded DBC")
         val updated = try {
             SignalLayout.apply(signal, query, maxOf(decoder.length, frame.data.size))
