@@ -318,24 +318,6 @@ object Naming {
     }
 
     /**
-     * Asks one [provider] and returns the JSON array. Blocking. Prefer [askChain] when several keys are configured.
-     */
-    fun ask(
-        provider: NamingProvider,
-        key: String,
-        report: String,
-        system: String = EVENTS,
-        model: String = provider.defaultModel,
-        baseUrl: String = "",
-    ): String {
-        val result = httpCall(NamingCredential(NamingEndpoint("one", provider, model, baseUrl), key), system, report)
-        return when (result) {
-            is NamingCallResult.Ok -> result.array
-            is NamingCallResult.Err -> throw IOException(result.message)
-        }
-    }
-
-    /**
      * Walks [entries] in order. Skips ids still cooling down in [cooldowns] (id → available-at epoch ms).
      * On rate/credits/auth/transient errors, marks a cooldown and tries the next entry.
      * On [NamingFailKind.FATAL], stops without trying further.
@@ -481,9 +463,7 @@ object Naming {
                     NamingCallResult.Ok(client(provider).read(true, text, code))
                 } else {
                     val kind = classifyFailure(code, text)
-                    val msg = runCatching { client(provider).read(false, text, code); "HTTP $code" }
-                        .exceptionOrNull()?.message ?: httpError(text, code)
-                    NamingCallResult.Err(kind, msg, retryAfterMs(c.getHeaderField("Retry-After")))
+                    NamingCallResult.Err(kind, httpError(text, code), retryAfterMs(c.getHeaderField("Retry-After")))
                 }
             } finally {
                 c.disconnect()

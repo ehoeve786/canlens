@@ -35,7 +35,7 @@ object EspImage {
         return App(text(image, 80, 32), text(image, 48, 32), text(image, 128, 16), text(image, 112, 16))
     }
 
-    fun sha256(image: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(image).joinToString("") { "%02x".format(it) }
+    fun sha256(image: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(image))
 
     /**
      * Whether the DashKit's "V" line text (`<date> <time>`, perhaps with `,<version>` after it) is [app]'s build. The

@@ -33,7 +33,7 @@ object ApiAccess {
 
     /** A new random token: 16 bytes as 32 hex digits. */
     fun newToken(random: SecureRandom = SecureRandom()): String =
-        ByteArray(16).also { random.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        hex(ByteArray(16).also { random.nextBytes(it) })
 
     private fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 }
