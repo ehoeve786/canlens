@@ -12,7 +12,7 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| (next) | not yet | — | **Emulator tests in CI** (owner's request via the Dispatcher, 2026-12-09; smaller split in the test: owner's call). New `emulator` job: API 34 `aosp_atd` x86_64, KVM, AVD snapshot cached; runs `app/src/androidTest` (`AppScreensTest`, `RecorderTest`, `UploadQueueTest`). Defaults taken without an answer: *Read the screen* is checked as gone (no chip, no `CAMERA`); "report" is Decode everything › *Share a report*; the job runs on every push like build and lint, and does not gate publish. All 10 tests pass on GitHub (run 48404623318, `f5754d3`; the emulator job takes about 5 min). Fixes on the way: emulator action v2.9.0 had no `aosp_atd` (now v2.38.0); a fresh install opens on the start screen (*Open logs*, *Live stream*), not the Messages chips. |
+| #67 | 2026-12-09 21:17 Z | `96a29f5` | **Emulator tests in CI** (owner's request via the Dispatcher, 2026-12-09; smaller split in the test: owner's call). New `emulator` job: API 34 `aosp_atd` x86_64, KVM, AVD snapshot cached; runs `app/src/androidTest` (`AppScreensTest`, `RecorderTest`, `UploadQueueTest`). Defaults taken without an answer: *Read the screen* is checked as gone (no chip, no `CAMERA`); "report" is Decode everything › *Share a report*; the job runs on every push like build and lint, and does not gate publish. All 10 tests pass on GitHub (run 48404623318, `f5754d3`; the emulator job takes about 5 min). Fixes on the way: emulator action v2.9.0 had no `aosp_atd` (now v2.38.0); a fresh install opens on the start screen (*Open logs*, *Live stream*), not the Messages chips. |
 | #66 | 2026-12-09 20:49 Z | `1df3bdd` | **On-device test list** (owner's request via the Dispatcher, 2026-12-09): *On-device tests (PocketPilot)*, steps 0–17 for what emulator CI can't reach. Docs only; not run yet. Emulator CI plan proposed, waiting on the owner's answers. |
 | #65 | 2026-12-09 03:53 Z | `61b3b3e` | **Skipped cleanups, part 3: one plot-key lookup, one selector lookup.** Behaviour fixes: export reads a saved suggestion's saved layout (it used the plotted one); the Message tab's plots and the correlation search see plotted suggestions; an event's paged fields plot only their own page; a suggestion uses the DBC's multiplexor when the DBC has one. |
 | #64 | 2026-12-09 ≈03:50 Z | — | **Skipped cleanups, part 2: speed** (no change in results): one pass for all plotted signals, series passes that stop once superseded (signal editor keystrokes), parallel community DBC downloads, session file read off the main thread at startup. A log opened in the first fraction of a second after start could be replaced by the restored session (it was blocked before). |
@@ -57,6 +57,7 @@ The rest of #22–#33 is in `AGENTS.md`.
 - Remote branches: only `main` (checked 2026-12-08 ≈19:15 Z). The owner deleted the other five that day: the merged `ccr-0918968a-xphauy`, `ccr-7aab56b4-sitg54` and `ccr-82b55d4b-k90n1k`; `ccr-6b4f88f6-s32p8g` (DBC `[min\|max]`, redone as #58); and `cursor/tesla-layout-corrections-0f22` (closed PR #29, not revived; its layouts are in *Charging-limit findings* › *Layouts from the closed PR #29*). A cloud session can't delete branches (HTTP 403 from the API and from `git push --delete`).
 
 **Devices** (comma and DashKit last checked 2026-12-07 ≈02:07 Z; not rechecked since):
+- **2026-12-09 ≈21:25 Z:** the phone runs `versionCode` 445 = `96a29f5` (#67), installed by the owner; read through PocketPilot (`cmd package list packages --show-versioncode`).
 - **2026-12-08 ≈18:45 Z:** the phone runs `versionCode` 405 = `499da22` (#56), read through PocketPilot (`cmd package list packages --show-versioncode`). Build 395 (#54) was installed at ≈17:15 Z before that.
 - Before: the owner's phone had CANLens `0.1.368` (`versionName` = `0.1.<build>`), i.e. build 368 = `e7d2185` (#49), installed 2026-12-08 ≈03:2x Z. Read by the coordinating session through PocketPilot; not checked here. It no longer has *Read the screen*, which crashed builds ≤ 351.
 - The comma runs dashkitd with the #44 protocol, loaded at the 2026-12-07 ≈02:05 Z reboot.
@@ -199,7 +200,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
   - The fixed firmware has the update in an 8 KB task, the boot line, and a flushed `O` line. It is on DashPilot's `dashkit-firmware` branch `fix/usb-ota-stack-and-boot-log` @ `36429f8` (≈2026-12-07 01:36 Z (Dispatcher)).
   - Install that firmware the first time over Bluetooth from the DashPilot app. The old firmware's USB path is the one that fails.
 - **"A Bluetooth update is running" can stick** in the old firmware (fixed in the new one). An RTS reset clears it. On the comma, against the DashKit's serial port: TIOCMBIC DTR, TIOCMBIS RTS, 100 ms, TIOCMBIC RTS.
-- **The phone drops INFO logcat lines**, at least for the Samsung on Android 17. Log at WARN to see them, as `CANLensBle` does.
+- **The phone drops the app's logcat lines**, at least for the Samsung on Android 17: INFO since 2026-12-04, and on 2026-12-09 (build 445) `CANLensBle` WARN lines did not show either. Read the Bluetooth link from `LinkLog` (Send sheet › *Show the Bluetooth link log*, or `/ble`).
 - **Cloud sessions on the "Builds" environment** have the Android SDK (`/opt/android-sdk`) and build `:app` locally; no KVM, so no emulator. Other environments: CI is the only compile check.
 - **The DBCs disagree.** The joshwardell and owner layouts conflict on 0x212, 0x292 and 0x27D. Check any decode against a physical quantity before trusting it.
 
@@ -279,6 +280,21 @@ Paths: `D` = `/sdcard/Download/CANLens`, package `com.ehoeve.canlens`.
 | 17 | Battery after a session: app closed 30 min | No CANLens wake lock, no running service | `device.battery_usage`; `dumpsys power` |
 
 Steps not to run here: firmware install through the comma (TODO 1, owner only) and any Send.
+
+**Run 1 — 2026-12-09 ≈15:45–15:56 local (≈22:45–22:56 Z), build 445 (`96a29f5`), owner parked, car awake:**
+
+| # | Result | Evidence |
+|---|---|---|
+| 0 | ✅ | `versionCode` 445 (installed by the owner) |
+| 1 | ✅ | cold start restored the session (`can-log-comma-2026-12-09-095852.log.zst`, 4,211,741 frames, 797 messages); no crash in `adb.logs` |
+| 2 | ✅ | `zstdcat … \| grep -c '^('` = 4,211,741 = app count; `zstd -t` OK |
+| 8 | ✅ | Send sheet (not armed, sends disabled) › *Connect over Bluetooth*: connectGatt → state 2 → MTU 512 → services (transmit, control) → "Connected over Bluetooth" in 0.6 s; status "DashKit NOT armed, sent 0". DashPilot force-stopped on this phone and closed on the iPhone. |
+| 9 | ✅ | Termux in front closed the link ("Closed while CANLens is out of view"); back in CANLens after 9 s it reconnected in 0.4 s (link log, 15 steps) |
+| 12 | ✅ | phone on mobile data: UploadJob waits, network request WIFI + NOT_METERED, connectivity unsatisfied |
+| 15 | ✅ | `/status` 200 with the read token; `/rename` with it 403 |
+| 16 | ✅ (indirect) | `appops` CAMERA at the default `ignore`; `dumpsys package` needs the owner's OK through `shell.exec`. The emulator test checks the same APK directly. |
+
+Found: **no `CANLensBle` lines in logcat, not even at WARN** (`adb.logs`, level V, grep `CANLensBle` / `DashKit`); only the app's `W/libc` lines appear. The `LinkLog` (Send sheet, `/ble`) is what to read on this phone. Not run yet: 3–7 (DashKit on USB-C, comma Wi-Fi), 10, 11, 13, 14 (uploads need Wi-Fi or the cellular switch), 17. A 36 MiB recording from 09:58 today waits for Wi-Fi.
 
 ### Build and test
 
