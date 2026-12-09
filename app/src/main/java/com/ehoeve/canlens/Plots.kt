@@ -147,10 +147,9 @@ fun PlotsScreen(model: AppModel) {
     val data by produceState(emptyList<PlotData>(), refresh, plots, dbcs, liveFrom) {
         value = withContext(Dispatchers.Default) {
             val found = plots.mapIndexedNotNull { position, key ->
-                val message = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id } ?: return@mapIndexedNotNull null
+                val message = model.messageOf(key) ?: return@mapIndexedNotNull null
                 // a DBC signal, or one Decode suggested and the DBC doesn't have yet
-                val saved = model.dbc.decoder(key.bus, key.id)?.let { d -> d.signals.firstOrNull { it.name == key.signal }?.let { d to it } }
-                val (decoder, signal) = saved ?: model.plot.unsaved[key] ?: return@mapIndexedNotNull null
+                val (decoder, signal) = model.signalOf(key) ?: return@mapIndexedNotNull null
                 Triple(position, key, Triple(message, decoder, signal))
             }
             // every plot in one pass over the frames

@@ -156,9 +156,9 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
     val series by produceState<Map<PlotKey, FrameStore.Series>>(emptyMap(), if (following) revision else slow, plots, dbcs, liveFrom) {
         value = withContext(Dispatchers.Default) {
             val found = plots.mapNotNull { key ->
-                val plotMessage = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id } ?: return@mapNotNull null
-                val plotDecoder = model.dbc.decoder(key.bus, key.id) ?: return@mapNotNull null
-                val signal = plotDecoder.signals.firstOrNull { it.name == key.signal } ?: return@mapNotNull null
+                val plotMessage = model.messageOf(key) ?: return@mapNotNull null
+                // as the Plots tab reads it: a plotted suggestion shows here too
+                val (plotDecoder, signal) = model.signalOf(key) ?: return@mapNotNull null
                 key to Triple(plotMessage, plotDecoder, signal)
             }
             // every plot in one pass over the frames
@@ -208,7 +208,7 @@ fun MessageDetail(model: AppModel, message: FrameStore.Message, onOpen: (FrameSt
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
                 BitGrid(frame, activity, a != null && b != null, different, outlined) { editing.start = it }
-                SignalEditor(model, message, decoder?.multiplexor, editing, frame, onClose = { drafts.remove(draftKey) })
+                SignalEditor(model, message, model.signals.selectorFor(message), editing, frame, onClose = { drafts.remove(draftKey) })
             }
         }
     }

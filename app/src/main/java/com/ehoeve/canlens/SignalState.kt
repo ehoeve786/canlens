@@ -119,10 +119,10 @@ class SignalState(
         search(false, if (skipped == 0) "" else " ($skipped of the points have no number and were left out)") { Analysis.findByValue(store, points, tolerance) }
     }
 
-    fun searchCorrelated(key: PlotKey) {
-        val message = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id }
-        val decoder = dbc.decoder(key.bus, key.id)
-        val signal = decoder?.signals?.firstOrNull { it.name == key.signal }
+    /** Fields that move with [key]'s signal, as [found] reads it ([AppModel.signalOf]: the DBC's, else a plotted or suggested one). */
+    fun searchCorrelated(key: PlotKey, message: FrameStore.Message?, found: Triple<DbcMessage, Signal, Boolean>?) {
+        val decoder = found?.first
+        val signal = found?.second
         if (message == null || decoder == null || signal == null) { findStatus = "${key.signal} is not in this data"; return }
         search(true) { Analysis.findCorrelated(store, store.series(message, decoder, signal), message) }
     }
@@ -290,7 +290,7 @@ class SignalState(
     fun fieldLines(fields: List<Pair<FrameStore.Message, Signal>>): List<String> {
         // a paged field is measured on its own page's frames: with the selector the DBC or Decode has for the message
         val requests = fields.map { (message, signal) ->
-            val selector = dbc.decoder(message.bus, message.id)?.multiplexor ?: autoResults.firstOrNull { it.message === message && it.signal.isMultiplexor }?.signal
+            val selector = selectorFor(message)
             Triple(message, DbcMessage(message.id, "", message.data.size, listOfNotNull(selector, signal)), signal)
         }
         // as Analysis.stats sums up a series: lowest, highest, changes; and the different values
@@ -364,13 +364,16 @@ class SignalState(
             Signal(name, low, parts.maxOf { it.signal.start + it.signal.size } - low, true, false, 1.0, 0.0, "", s.signal.muxValue, false)
         }
         val merged = parts.filter { it !== s }.toSet()
-        val mux = dbc.decoder(s.message.bus, s.message.id)?.multiplexor
-            ?: autoResults.firstOrNull { it.message === s.message && it.signal.isMultiplexor }?.signal
+        val mux = selectorFor(s.message)
         val reason = Fill.thin(store.payloads(s.message), signal, mux, store.firstTime, store.lastTime)
         val confidence = Fill.confidence(NAMED, if (reason != null) Fill.THIN else 1.0)
         autoResults = autoResults.filter { it !in merged }.map { if (it === s) it.copy(signal, it.evidence + (reason?.let { r -> " · $r" } ?: ""), confidence) else it }
         return key(s.copy(signal, "", confidence))
     }
+
+    /** The selector of [message]'s pages: the DBC's multiplexor, else the one Decode found; null when it has none. */
+    fun selectorFor(message: FrameStore.Message): Signal? =
+        dbc.decoder(message.bus, message.id)?.multiplexor ?: autoResults.firstOrNull { it.message === message && it.signal.isMultiplexor }?.signal
 
     /** Lowers the confidence of newly named fields in [keys] that share a stem with another of the same message (…12, …15). */
     fun capSharedStems(keys: Set<String>) {

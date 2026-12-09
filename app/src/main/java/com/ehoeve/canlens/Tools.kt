@@ -111,7 +111,7 @@ fun FindScreen(model: AppModel, onBack: () -> Unit, onPick: (FieldMatch) -> Unit
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         for (key in model.plot.keys.toList()) {
-                            AssistChip(enabled = !model.signals.searching, onClick = { model.signals.searchCorrelated(key) }, label = { Text("${hexId(key.id)} · ${key.signal}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            AssistChip(enabled = !model.signals.searching, onClick = { model.signals.searchCorrelated(key, model.messageOf(key), model.signalOf(key)) }, label = { Text("${hexId(key.id)} · ${key.signal}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(18.dp)) })
                         }
                     }
