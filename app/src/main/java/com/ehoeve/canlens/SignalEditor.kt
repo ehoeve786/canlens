@@ -57,10 +57,7 @@ fun freeSignalName(signals: List<Signal>): String {
 }
 
 /** The fields of the signal editor, as text while they are being typed. [original] is the name of the signal being edited, null for a new one. */
-class SignalDraft(val original: String?, from: Signal) {
-    /** The DBC range is not edited here; an edited signal keeps it. */
-    private val min = from.min
-    private val max = from.max
+class SignalDraft(val original: String?, private val from: Signal) {
     var name by mutableStateOf(from.name)
     var start by mutableIntStateOf(from.start)
     var size by mutableIntStateOf(from.size)
@@ -89,7 +86,8 @@ class SignalDraft(val original: String?, from: Signal) {
         // a factor of 0 would make every value the offset, and the value names unreadable
         val scale = number(factor)?.takeIf { it != 0.0 } ?: return null
         val shift = number(offset) ?: return null
-        val result = Signal(name, start, size, littleEndian, signed, scale, shift, unit.replace("\"", ""), mux, isMultiplexor, min, max)
+        // from the signal being edited, so what the editor doesn't show (the DBC range) carries over
+        val result = from.copy(name, start, size, littleEndian, signed, scale, shift, unit.replace("\"", ""), mux, isMultiplexor)
         if (result.bits.any { it !in 0 until FrameStore.MAX_PAYLOAD * 8 }) return null
         result.valueNames = names
         return result

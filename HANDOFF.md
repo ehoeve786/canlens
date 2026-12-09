@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-08 ≈19:40 Z.
+Last updated: 2026-12-09.
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `51ebac0` (#47). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -12,6 +12,7 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
+| (next) | not yet | — | **`Signal.copy`** (owner's /simplify pass on #58, 2026-12-09): `renamed`, `withLayout` and the signal editor derive a signal through one `copy`, so a field added to `Signal` carries over by default. No behaviour change. Skipped: `Signal` as a data class (changes equality), a single range value, ranges on AutoDecode `COPY_` suggestions (behaviour), keeping `SG_` receivers on rewrite (older, separate). |
 | #60 | not yet | `492ac86` | **Upload rescan loop.** One finished CAN log (`can-log-comma-2026-12-08-102045.log.zst`) stayed in Waiting and Settings said "left 1 for the next pass" on every pass, with no asset of that name on `recordings`. `DATE_MODIFIED` / `GENERATION_MODIFIED` move when MediaStore rescans (publish forces a scan; opening the file can too) while the bytes do not. The stamp check treated that as a change and deleted the asset just uploaded. The phone copy is deleted only when a fresh hash matches GitHub's digest and the size is still the listed one (not pending, not busy). The status names each file left and why. |
 | #58 | 2026-12-08 19:01 Z | `a65517a` | **DBC ranges kept** (owner's call 2026-12-08, after reviewing `ccr-6b4f88f6-s32p8g`): a signal's `[min\|max]` is read, and written back when CANLens rewrites its message (rename, `/layout`, the signal editor, adding a signal). Before, every signal of a rewritten message got `[0\|0]`. Redone on `main`; the old branch is deleted. |
 | #57 | 2026-12-08 ≈18:50 Z | `df5bfd9` | This file: the first in-app upload run, merge times for #53–#56. Docs only. |
