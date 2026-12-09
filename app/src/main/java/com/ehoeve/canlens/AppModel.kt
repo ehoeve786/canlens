@@ -295,12 +295,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val keys = plot.keys.toList()
         val (from, to) = markWindow(window)
         export(uri) { out ->
-            val named = keys.mapNotNull { key ->
+            val found = keys.mapNotNull { key ->
                 val message = store.messages.firstOrNull { it.bus == key.bus && it.id == key.id } ?: return@mapNotNull null
                 // a plotted Decode suggestion isn't in a DBC yet: it goes along as plotted
                 val (decoder, signal) = plot.unsaved[key] ?: dbc.decoder(key.bus, key.id)?.let { d -> d.signals.firstOrNull { it.name == key.signal }?.let { d to it } } ?: return@mapNotNull null
-                "${key.bus}:${hexId(key.id)}:${key.signal}" to store.series(message, decoder, signal)
+                "${key.bus}:${hexId(key.id)}:${key.signal}" to Triple(message, decoder, signal)
             }
+            // every signal in one pass over the frames
+            val named = found.map { it.first }.zip(store.series(found.map { it.second }))
             Export.signals(named, seconds(from), seconds(to), out)
             "${named.size} signals saved"
         }

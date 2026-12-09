@@ -45,6 +45,7 @@ import com.ehoeve.canlens.core.DbcMessage
 import com.ehoeve.canlens.core.FrameStore
 import com.ehoeve.canlens.core.Signal
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableIntStateOf
 
@@ -122,7 +123,8 @@ fun SignalEditor(model: AppModel, message: FrameStore.Message, multiplexor: Sign
             // a multiplexed signal is only read from the frames that carry it
             val selector = multiplexor?.takeIf { s.muxValue >= 0 && it.name != s.name }
             withContext(Dispatchers.Default) {
-                val series = model.store.series(message, DbcMessage(message.id, "", 0, listOfNotNull(s, selector)), s)
+                // a newer edit cancels this one: the pass ends at the next chunk instead of decoding the rest for nothing
+                val series = model.store.series(message, DbcMessage(message.id, "", 0, listOfNotNull(s, selector)), s, stop = { !isActive })
                 Preview(series, Analysis.histogram(series))
             }
         } ?: Preview(null, emptyList())

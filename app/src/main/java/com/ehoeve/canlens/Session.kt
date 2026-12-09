@@ -40,6 +40,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.core.content.edit
 
 /**
@@ -172,7 +176,17 @@ class SessionState(private val model: AppModel, private val context: Context, pr
     fun setReopen(on: Boolean) { reopenAtStart = on; preferences.edit { putBoolean("reopenAtStart", on) } }
 
     /** At the start of the app: the session it was left in. */
-    fun restore() { if (reopenAtStart) load(true) else holding = false }
+    fun restore() {
+        if (!reopenAtStart) { holding = false; return }
+        // the file is read off the main thread, so the first screen doesn't wait on storage; saving waits until it is applied ([holding])
+        model.viewModelScope.launch { load(true, withContext(Dispatchers.IO) { read() }) }
+    }
+
+    /** The current session's file, once pending writes are done; null when there is none or it doesn't read. */
+    private fun read(): JSONObject? {
+        settled()
+        return runCatching { JSONObject(file(current).readText()) }.getOrNull()
+    }
 
     private fun use(name: String) {
         holding = true
@@ -180,9 +194,7 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         preferences.edit { putString("session", name) }
     }
 
-    private fun load(starting: Boolean) {
-        settled()
-        val json = runCatching { JSONObject(file(current).readText()) }.getOrNull()
+    private fun load(starting: Boolean, json: JSONObject? = read()) {
         if (json == null) { if (!starting) model.closeLogs(); return }
         fun uris(key: String) = json.optJSONArray(key)?.let { list -> List(list.length()) { Uri.parse(list.getString(it)) } }.orEmpty()
         val logs = uris("logs")

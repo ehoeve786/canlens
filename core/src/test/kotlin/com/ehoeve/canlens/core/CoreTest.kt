@@ -230,6 +230,15 @@ class CoreTest {
         assertEquals(0.5f, series.times[50], 1e-6f)
         assertEquals(100f, series.values[50], 0f)
         assertEquals(10, store.series(message, DbcMessage(0x118, "M", 2, listOf(counter)), counter, 1000, 1900).size)
+        // several signals in one pass read the same as one at a time, and stopping ends the pass
+        val flag = Signal("flag", 8, 1, true, false, 1.0, 0.0, "", -1, false)
+        val other = store.messages.first { it.id == 0x257 }
+        val seven = Signal("seven", 0, 8, true, false, 1.0, 0.0, "", -1, false)
+        val both = store.series(listOf(Triple(message, DbcMessage(0x118, "M", 2, listOf(counter, flag)), flag), Triple(other, DbcMessage(0x257, "N", 1, listOf(seven)), seven)), 1000, 1900)
+        val alone = store.series(message, DbcMessage(0x118, "M", 2, listOf(flag)), flag, 1000, 1900)
+        assertArrayEquals(alone.values.copyOf(alone.size), both[0].values.copyOf(both[0].size), 0f)
+        assertEquals(10, both[1].size)
+        assertEquals(0, store.series(message, DbcMessage(0x118, "M", 2, listOf(counter)), counter, stop = { true }).size)
         assertEquals(100L, message.count)
         assertEquals(100.0, message.rate, 0.01)
         assertArrayEquals(byteArrayOf(49, 0), store.frameAt(message, 4999)!!)

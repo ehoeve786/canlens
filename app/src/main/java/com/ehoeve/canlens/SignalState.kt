@@ -1,6 +1,9 @@
 package com.ehoeve.canlens
 
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import androidx.compose.runtime.mutableIntStateOf
@@ -241,7 +244,10 @@ class SignalState(
         decodeJob = scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val community = COMMUNITY.map { (name, url) -> name to Dbc.parse(URL(url).openConnection().apply { connectTimeout = 15_000; readTimeout = 30_000 }.getInputStream().use { it.readBytes().toString(Charsets.ISO_8859_1) }, name) }
+                    // the three files at once: the wait is one download's, not three
+                    val community = coroutineScope {
+                        COMMUNITY.map { (name, url) -> async { name to Dbc.parse(URL(url).openConnection().apply { connectTimeout = 15_000; readTimeout = 30_000 }.getInputStream().use { it.readBytes().toString(Charsets.ISO_8859_1) }, name) } }.awaitAll()
+                    }
                     // the same id seen on several buses but saved in one file (the party DBC is for all buses): once
                     AutoDecode.fromCommunity(store, { dbc.decoder(it.bus, it.id) }, community).distinctBy { Triple(dbc.target(it.message), it.message.id, it.signal.name) }.filter { key(it) !in rejected }
                 }

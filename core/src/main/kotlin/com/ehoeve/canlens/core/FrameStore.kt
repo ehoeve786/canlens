@@ -292,14 +292,30 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
      * Times (seconds) and values of [signal] in every held frame of [message] between [fromTime] and [toTime].
      * Frames too short for the signal, or carrying another multiplexed group, are left out.
      */
-    fun series(message: Message, dbcMessage: DbcMessage, signal: Signal, fromTime: Int = Int.MIN_VALUE, toTime: Int = Int.MAX_VALUE): Series {
-        var times = FloatArray(1024)
-        var values = FloatArray(1024)
-        var n = 0
-        val wanted = message.index.toShort()
-        val multiplexor = if (signal.muxValue >= 0) dbcMessage.multiplexor else null
+    fun series(message: Message, dbcMessage: DbcMessage, signal: Signal, fromTime: Int = Int.MIN_VALUE, toTime: Int = Int.MAX_VALUE, stop: () -> Boolean = { false }): Series =
+        series(listOf(Triple(message, dbcMessage, signal)), fromTime, toTime, stop)[0]
+
+    /**
+     * [series] of several signals, each (message, its DBC message for the page selector, signal), in one pass over the
+     * frames: a plot of eight signals reads the store once, not eight times. In the order of [requests].
+     * [stop] is asked once per chunk: true (the result is no longer wanted) ends the pass early with what was read.
+     */
+    fun series(requests: List<Triple<Message, DbcMessage, Signal>>, fromTime: Int = Int.MIN_VALUE, toTime: Int = Int.MAX_VALUE, stop: () -> Boolean = { false }): List<Series> {
+        val held = held
+        val count = requests.size
+        val times = Array(count) { FloatArray(1024) }
+        val values = Array(count) { FloatArray(1024) }
+        val n = IntArray(count)
+        // by message index: the requests about it
+        val asked = arrayOfNulls<IntArray>(held.messages.size)
+        for ((r, request) in requests.withIndex()) {
+            val m = request.first.index
+            if (m < asked.size) asked[m] = (asked[m] ?: IntArray(0)) + r
+        }
+        val multiplexors = Array(count) { r -> requests[r].third.takeIf { it.muxValue >= 0 }?.let { requests[r].second.multiplexor } }
         val frame = ByteArray(MAX_PAYLOAD)
-        for (chunk in chunks) {
+        if (count > 0) for (chunk in held.chunks) {
+            if (stop()) break
             val size = chunk.size
             if (size == 0 || chunk.time[size - 1] < fromTime) continue
             if (chunk.time[0] > toTime) break
@@ -308,25 +324,36 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             var first = 0
             if (chunk.time[0] < fromTime) { var high = size - 1; while (first < high) { val mid = (first + high) ushr 1; if (chunk.time[mid] >= fromTime) high = mid else first = mid + 1 } }
             for (i in first until size) {
-                if (chunk.message[i] != wanted) continue
+                val m = chunk.message[i].toInt() and 0xFFFF
+                val wanted = (if (m < asked.size) asked[m] else null) ?: continue
                 val t = chunk.time[i]
                 if (t < fromTime || t > toTime) continue
                 val start = chunk.start(i)
                 val length = chunk.end[i] - start
-                if (!signal.fits(length)) continue
-                blob.get(start, frame, 0, length)
-                if (multiplexor != null && (!multiplexor.fits(length) || multiplexor.raw(frame, 0) != signal.muxValue.toLong())) continue
-                if (n == times.size) { times = times.copyOf(n * 2); values = values.copyOf(n * 2) }
-                times[n] = t / TICKS_PER_SECOND.toFloat()
-                values[n] = signal.physical(signal.raw(frame, 0)).toFloat()
-                n++
+                var read = false
+                for (r in wanted) {
+                    val signal = requests[r].third
+                    if (!signal.fits(length)) continue
+                    if (!read) { blob.get(start, frame, 0, length); read = true }
+                    val multiplexor = multiplexors[r]
+                    if (multiplexor != null && (!multiplexor.fits(length) || multiplexor.raw(frame, 0) != signal.muxValue.toLong())) continue
+                    var k = n[r]
+                    if (k == times[r].size) { times[r] = times[r].copyOf(k * 2); values[r] = values[r].copyOf(k * 2) }
+                    times[r][k] = t / TICKS_PER_SECOND.toFloat()
+                    values[r][k] = signal.physical(signal.raw(frame, 0)).toFloat()
+                    n[r] = ++k
+                }
             }
         }
-        // the gaps of its bus (sent frames, on 128 up, have their bus's) that lie between its first and last sample
-        val all = gaps[message.carBus] ?: IntArray(0)
-        val kept = ArrayList<Float>()
-        if (n > 1) for (g in all.indices step 2) if (all[g + 1] / TICKS_PER_SECOND.toFloat() > times[0] && all[g] / TICKS_PER_SECOND.toFloat() < times[n - 1]) { kept += all[g] / TICKS_PER_SECOND.toFloat(); kept += all[g + 1] / TICKS_PER_SECOND.toFloat() }
-        return Series(times, values, n, kept.toFloatArray())
+        return List(count) { r ->
+            // the gaps of its bus (sent frames, on 128 up, have their bus's) that lie between its first and last sample
+            val all = gaps[requests[r].first.carBus] ?: IntArray(0)
+            val kept = ArrayList<Float>()
+            val k = n[r]
+            val ts = times[r]
+            if (k > 1) for (g in all.indices step 2) if (all[g + 1] / TICKS_PER_SECOND.toFloat() > ts[0] && all[g] / TICKS_PER_SECOND.toFloat() < ts[k - 1]) { kept += all[g] / TICKS_PER_SECOND.toFloat(); kept += all[g + 1] / TICKS_PER_SECOND.toFloat() }
+            Series(ts, values[r], k, kept.toFloatArray())
+        }
     }
 
     /** Payload of the last frame of [message] at or before [time], or null. */
