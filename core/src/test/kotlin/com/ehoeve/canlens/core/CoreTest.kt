@@ -234,6 +234,10 @@ class CoreTest {
         assertEquals(100.0, message.rate, 0.01)
         assertArrayEquals(byteArrayOf(49, 0), store.frameAt(message, 4999)!!)
         assertNull(store.frameAt(message, -1))
+        // a frame at exactly the time, the first frame, and past the end
+        assertArrayEquals(byteArrayOf(50, 1), store.frameAt(message, 5000)!!)
+        assertArrayEquals(byteArrayOf(0, 0), store.frameAt(message, 0)!!)
+        assertArrayEquals(byteArrayOf(99, 1), store.frameAt(message, Int.MAX_VALUE)!!)
         val window = store.bitActivity(4500, 5500)[message.index]!!
         assertEquals(1, window.inside[8]); assertEquals(0, window.outside[8])
         assertTrue(window.inside[0] > 0 && window.outside[0] > 0)

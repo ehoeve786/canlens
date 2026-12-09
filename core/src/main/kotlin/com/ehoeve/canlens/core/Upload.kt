@@ -247,7 +247,8 @@ fun hashStream(input: InputStream): Pair<String, Long> {
     return hex(digest.digest()) to total
 }
 
-private fun hex(bytes: ByteArray): String {
+/** Lowercase hex of [bytes], without a String per byte. */
+internal fun hex(bytes: ByteArray): String {
     val digits = "0123456789abcdef"
     val out = CharArray(bytes.size * 2)
     for (i in bytes.indices) {
@@ -284,12 +285,14 @@ class GitHubReleases(private val repo: String, private val token: String, privat
         return reply
     }
 
+    /** A rate limit is a 429, or a 403 whose message says so; any other 403 is the token's rights. */
+    private fun rateLimited(code: Int, why: String) = code == 429 || why.contains("rate limit", ignoreCase = true)
+
     private fun fail(what: String, reply: HttpReply): Nothing {
         val why = Naming.httpError(reply.body, reply.code)
         throw when (reply.code) {
             401 -> UploadProblem("GitHub refused the token ($why)", retry = false)
-            // a rate limit is a 403 or 429 with a message saying so; any other 403 is the token's rights
-            403, 429 -> if (reply.code == 429 || why.contains("rate limit", ignoreCase = true)) UploadProblem("$what: $why", retry = true)
+            403, 429 -> if (rateLimited(reply.code, why)) UploadProblem("$what: $why", retry = true)
                 else UploadProblem("The token may not $what in $repo ($why)", retry = false)
             404 -> UploadProblem("$repo not found, or the token can't see it ($why)", retry = false)
             else -> UploadProblem("$what: $why", retry = reply.code >= 500 || reply.code == 408)
@@ -310,7 +313,7 @@ class GitHubReleases(private val repo: String, private val token: String, privat
             404 -> throw UploadProblem(tokenScope("404"), retry = false)
             403 -> {
                 val why = Naming.httpError(reply.body, 403)
-                if (why.contains("rate limit", ignoreCase = true)) throw UploadProblem("see $repo: $why", retry = true)
+                if (rateLimited(403, why)) throw UploadProblem("see $repo: $why", retry = true)
                 throw UploadProblem(tokenScope("403"), retry = false)
             }
             else -> fail("see $repo", reply)
@@ -586,14 +589,14 @@ class RecordingUploader(
                 fun post(): Asset? = github.upload(into, file.name, file.size) { out ->
                     files.open(file).use { sha = copyExactly(it, out, file.size) { n -> progress(step, file.name, n, file.size) } }
                 }
+                /** GitHub refused the file itself: counted, and tried again on a later pass until [RecordingUpload.FILE_ATTEMPTS]. */
+                fun rejected() {
+                    failedNames += file.name
+                    if (attempts.increment(file.name) < RecordingUpload.FILE_ATTEMPTS) retryLater = true
+                }
                 var created = try {
                     post()
-                } catch (e: FileRejected) {
-                    val n = attempts.increment(file.name)
-                    failedNames += file.name
-                    if (n < RecordingUpload.FILE_ATTEMPTS) retryLater = true
-                    continue
-                }
+                } catch (e: FileRejected) { rejected(); continue }
                 if (created == null) {
                     val existing = lookup(into, file.name)
                     when {
@@ -604,12 +607,7 @@ class RecordingUploader(
                             github.deleteAsset(existing.id)
                             created = try {
                                 post()
-                            } catch (e: FileRejected) {
-                                val n = attempts.increment(file.name)
-                                failedNames += file.name
-                                if (n < RecordingUpload.FILE_ATTEMPTS) retryLater = true
-                                continue
-                            }
+                            } catch (e: FileRejected) { rejected(); continue }
                             if (created == null) { later(file.name, "name taken but not found"); continue }
                         }
                     }

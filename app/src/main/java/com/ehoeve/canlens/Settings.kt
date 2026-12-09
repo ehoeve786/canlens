@@ -233,8 +233,7 @@ private fun UploadSettings(model: AppModel) {
         list == null -> { }
         list.isEmpty() -> Hint("Nothing waiting.")
         else -> {
-            val mib = list.sumOf { it.size } / (1024.0 * 1024.0)
-            Hint("Waiting: ${list.size} file${if (list.size == 1) "" else "s"}, %.1f MiB".format(java.util.Locale.US, mib))
+            Hint("Waiting: ${list.size} file${if (list.size == 1) "" else "s"}, ${Uploads.mib(list.sumOf { it.size })}")
             for (f in list.sortedBy { it.relativePath + it.name }.take(5)) Hint("· ${f.name}")
             if (list.size > 5) Hint("· and ${list.size - 5} more")
         }

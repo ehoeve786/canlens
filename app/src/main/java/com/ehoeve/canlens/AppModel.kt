@@ -136,7 +136,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 // route segments in order: natural sort puts --2-- before --10--
                 val picked = uris.map { context.displayName(it) to it }.sortedWith { a, b -> naturalCompare(a.first, b.first) }
                 // a DashKit's log (no Autopilot side, bus 2) picked with the comma's is read after them, on the comma's numbering
-                dashKit = if (picked.size < 2) emptyList() else picked.filter { 2 !in busesOf(it.second) }.takeIf { it.size < picked.size }.orEmpty()
+                dashKit = if (picked.size < 2) emptyList() else picked.filter { !hasBus(it.second, 2) }.takeIf { it.size < picked.size }.orEmpty()
                 val files = picked - dashKit.toSet()
                 for ((index, file) in files.withIndex()) {
                     if (cancelling) { stopped = true; break }
@@ -184,12 +184,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** The buses in the first frames of a log: enough to tell a comma's (party, vehicle, Autopilot side) from a DashKit's. */
-    private fun busesOf(uri: Uri): Set<Int> {
-        val seen = HashSet<Int>()
+    /** Whether [bus] is in the first 50,000 frames of a log: enough to tell a comma's (party, vehicle, Autopilot side) from a DashKit's. Stops at the first frame on it. */
+    private fun hasBus(uri: Uri, bus: Int): Boolean {
+        var found = false
         var n = 0
-        runCatching { context.openDecompressed(uri).use { LogReader.read(it, FrameSink { _, bus, _, _, _, _ -> seen += bus; ++n < 50_000 }) } }
-        return seen
+        runCatching { context.openDecompressed(uri).use { LogReader.read(it, FrameSink { _, b, _, _, _, _ -> found = b == bus; !found && ++n < 50_000 }) } }
+        return found
     }
 
     /**

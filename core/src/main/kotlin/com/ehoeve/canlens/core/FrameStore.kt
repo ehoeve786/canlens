@@ -331,9 +331,11 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             val chunk = all[c]
             val size = chunk.size
             if (size == 0 || chunk.time[0] > time) continue
-            for (i in size - 1 downTo 0) {
-                if (chunk.message[i] == wanted && chunk.time[i] <= time) return chunk.payload(i)
-            }
+            // a chunk is in time order: start at its last frame at or before [time] instead of its end
+            var last = 0
+            var high = size - 1
+            while (last < high) { val mid = (last + high + 1) ushr 1; if (chunk.time[mid] <= time) last = mid else high = mid - 1 }
+            for (i in last downTo 0) if (chunk.message[i] == wanted) return chunk.payload(i)
         }
         return null
     }
@@ -679,7 +681,6 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
 
         fun time(row: Int): Int = position(row).let { chunks[it ushr CHUNK_BITS].time[it and CAPACITY - 1] }
 
-        /** The last row at or before [time]; 0 when there is none. */
         /** The last row at or before [time]; -1 when [time] is before the first row. */
         fun rowAt(time: Int): Int {
             var low = 0
