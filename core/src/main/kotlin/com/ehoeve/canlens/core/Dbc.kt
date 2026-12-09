@@ -91,6 +91,10 @@ class DbcMessage(val id: Int, val name: String, val length: Int, val signals: Li
     /** The top-level multiplexor: with extended multiplexing a nested one (`m3M`) is a selector too, but not this one. */
     val multiplexor: Signal? = signals.firstOrNull { it.isMultiplexor && it.muxValue < 0 } ?: signals.firstOrNull { it.isMultiplexor }
 
+    /** This message with the given fields changed, to be written anew ([source] dropped); its unread lines and transmitter stay. */
+    fun changed(name: String = this.name, length: Int = this.length, signals: List<Signal> = this.signals) =
+        DbcMessage(id, name, length, signals, unread = unread, transmitter = transmitter)
+
     /** The names of the [unread] signals. */
     val unreadNames: Set<String> get() = unread.mapNotNullTo(HashSet()) { UNREAD_NAME.find(it)?.groupValues?.get(1) }
 
@@ -112,18 +116,19 @@ class Dbc(val name: String, val messages: Map<Int, DbcMessage>, val head: String
     fun withSignal(id: Int, messageName: String, length: Int, signal: Signal): Dbc {
         val old = messages[id]
         val signals = (old?.signals.orEmpty().filter { it.name != signal.name } + signal).sortedBy { it.bits.min() }
-        return Dbc(name, messages + (id to DbcMessage(id, old?.name ?: messageName, maxOf(old?.length ?: 0, length), signals, unread = old?.unread.orEmpty(), transmitter = old?.transmitter ?: DbcMessage.NO_NODE)), head, tail)
+        val message = old?.changed(length = maxOf(old.length, length), signals = signals) ?: DbcMessage(id, messageName, length, signals)
+        return Dbc(name, messages + (id to message), head, tail)
     }
 
     /** A copy with message [id] named [messageName]; a message it doesn't have yet is added, [length] bytes, without signals. */
     fun withMessageName(id: Int, messageName: String, length: Int): Dbc {
         val old = messages[id]
-        return Dbc(name, messages + (id to DbcMessage(id, messageName, old?.length ?: length, old?.signals.orEmpty(), unread = old?.unread.orEmpty(), transmitter = old?.transmitter ?: DbcMessage.NO_NODE)), head, tail)
+        return Dbc(name, messages + (id to (old?.changed(name = messageName) ?: DbcMessage(id, messageName, length, emptyList()))), head, tail)
     }
 
     fun withoutSignal(id: Int, signalName: String): Dbc {
         val old = messages[id] ?: return this
-        return Dbc(name, messages + (id to DbcMessage(id, old.name, old.length, old.signals.filter { it.name != signalName }, unread = old.unread, transmitter = old.transmitter)), head, tail.filter { !isStatus(it, id, signalName) })
+        return Dbc(name, messages + (id to old.changed(signals = old.signals.filter { it.name != signalName })), head, tail.filter { !isStatus(it, id, signalName) })
     }
 
     /**

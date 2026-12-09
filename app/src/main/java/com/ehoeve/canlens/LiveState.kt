@@ -128,38 +128,21 @@ class LiveState(
             val host = findComma(known, port, sweep) { swept = true; sweptNanos = System.nanoTime() }
             // the DashKit's chassis bus, from dashkitd on the comma, as bus 3; a comma without it just has no bus 3.
             // It is connected again while the comma's stream runs: it ends after a quiet spell, and the car's bus may sleep.
-            val done = AtomicBoolean()
-            val chassis = AtomicReference<CandumpStream?>()
             val dashKitStatus = DashKitStatus().also { s -> s.onLine = { recorder?.note("dashkit", it) } }
             commaDashKit = dashKitStatus
-            thread(isDaemon = true) {
-                while (!done.get()) {
-                    val stream = CandumpStream(host, status = dashKitStatus)
-                    chassis.set(stream)
-                    if (done.get()) { stream.close(); break }
-                    runCatching { stream.run(sink) }
-                    if (!done.get()) runCatching { Thread.sleep(2000) }
-                }
-            }
+            val chassis = Reconnecting(2000, { CandumpStream(host, status = dashKitStatus) }) { stream, _ -> stream.run(sink) }
             // its stats and log, a connection per service; a bridge that doesn't publish them just leaves them empty.
             // carState too: openpilot's reading of the car, as bus 8 frames (onroad only)
             val status = CommaStatus().also { s -> s.onLine = { recorder?.note("comma", it) } }
             comma = status
+            // a bridge without a service: no busy retrying
             val services = (CommaStatus.SERVICES + "carState").map { service ->
-                val current = AtomicReference<CommaStream?>()
-                thread(isDaemon = true) {
-                    while (!done.get()) {
-                        val stream = CommaStream(host, CommaStream.cerealPort(service), 60_000)
-                        current.set(stream)
-                        if (done.get()) { stream.close(); break }
-                        runCatching { if (service == "carState") stream.run(sink) else stream.run(status::read) }
-                        if (!done.get()) runCatching { Thread.sleep(10_000) }   // a bridge without it: no busy retrying
-                    }
+                Reconnecting(10_000, { CommaStream(host, CommaStream.cerealPort(service), 60_000) }) { stream, _ ->
+                    if (service == "carState") stream.run(sink) else stream.run(status::read)
                 }
-                current
             }
             try { CommaStream(host, port).held(mine).use { it.run(sink) } } finally {
-                done.set(true); chassis.get()?.close(); services.forEach { it.get()?.close() }
+                chassis.close(); services.forEach { it.close() }
                 if (comma === status) comma = null
                 if (commaDashKit === dashKitStatus) commaDashKit = null
             }
@@ -298,17 +281,35 @@ class LiveState(
     /** dashkitd's DashKit lines ("V", "M", …) into [status] until [close], connecting again whenever the feed drops. */
     private class DashKitWatch(host: String) : Closeable {
         val status = DashKitStatus()
+        private val feed = Reconnecting(1000, { CandumpStream(host, status = status) }, "DashKitWatch") { stream, going ->
+            stream.run { _, _, _, _, _, _ -> going() }
+        }
+
+        override fun close() = feed.close()
+    }
+
+    /**
+     * A stream that is opened again [pauseMs] after each end until [close]: [open] makes it, [run] reads it on a thread of its
+     * own (`going` is false once closed). Closing ends the stream being read.
+     */
+    private class Reconnecting<S : Closeable>(
+        pauseMs: Long,
+        open: () -> S,
+        name: String? = null,
+        run: (S, going: () -> Boolean) -> Unit,
+    ) : Closeable {
         private val done = AtomicBoolean()
-        private val current = AtomicReference<CandumpStream?>()
+        private val current = AtomicReference<S?>()
 
         init {
-            thread(isDaemon = true, name = "DashKitWatch") {
+            val going = { !done.get() }
+            thread(isDaemon = true, name = name) {
                 while (!done.get()) {
-                    val stream = CandumpStream(host, status = status)
+                    val stream = open()
                     current.set(stream)
                     if (done.get()) { stream.close(); break }
-                    runCatching { stream.run { _, _, _, _, _, _ -> !done.get() } }
-                    if (!done.get()) runCatching { Thread.sleep(1000) }
+                    runCatching { run(stream, going) }
+                    if (!done.get()) runCatching { Thread.sleep(pauseMs) }
                 }
             }
         }

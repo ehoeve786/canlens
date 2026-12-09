@@ -90,6 +90,12 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
 
         /** Average frames per second over the time this message was seen. */
         val rate: Double get() = if (lastTime > firstTime) (count - 1) * TICKS_PER_SECOND / (lastTime - firstTime) else 0.0
+
+        /** A frame a device sent rather than heard (the comma's echo, a DashKit `E` line): bus [SENT_BUS] + the car bus. */
+        val sent: Boolean get() = bus >= SENT_BUS
+
+        /** The car bus the frame was on: [bus] itself, or the one a sent frame went out on. */
+        val carBus: Int get() = if (bus in SENT_BUS until 2 * SENT_BUS) bus - SENT_BUS else bus
     }
 
     /** [chunks] and [messages] published as one, so a reader never pairs the chunks of a merge with the messages from before it. */
@@ -317,7 +323,7 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
             }
         }
         // the gaps of its bus (sent frames, on 128 up, have their bus's) that lie between its first and last sample
-        val all = gaps[if (message.bus in 128..255) message.bus - 128 else message.bus] ?: IntArray(0)
+        val all = gaps[message.carBus] ?: IntArray(0)
         val kept = ArrayList<Float>()
         if (n > 1) for (g in all.indices step 2) if (all[g + 1] / TICKS_PER_SECOND.toFloat() > times[0] && all[g] / TICKS_PER_SECOND.toFloat() < times[n - 1]) { kept += all[g] / TICKS_PER_SECOND.toFloat(); kept += all[g + 1] / TICKS_PER_SECOND.toFloat() }
         return Series(times, values, n, kept.toFloatArray())
@@ -786,6 +792,8 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
     class Series(@JvmField val times: FloatArray, @JvmField val values: FloatArray, @JvmField val size: Int, @JvmField val gaps: FloatArray = FloatArray(0))
 
     companion object {
+        /** Sent frames are on this bus plus the car bus they went out on ([Message.sent]). */
+        const val SENT_BUS = 128
         const val CHUNK_BITS = 18
         const val CAPACITY = 1 shl CHUNK_BITS
         /** What one [Chunk] takes from [allocate]: 8 payload bytes, time, message, end and the change mask, 19 bytes a frame. */

@@ -159,7 +159,7 @@ class SignalState(
                     val found = (AutoDecode.fromReadings(store, known, readings) + AutoDecode.run(store, known, done) { step -> launch(Dispatchers.Main) { if (started == generation) autoStatus = step } }).filter { key(it) !in rejected }
                     // a message no DBC defines for its bus that one of them defines for another (the party bus carries the
                     // chassis' DAS_status): that definition, checked against these frames, in place of Decode's own guesses
-                    val missing = store.messages.filter { it.bus < 128 && known(it) == null }
+                    val missing = store.messages.filter { !it.sent && known(it) == null }
                     val loaded = dbc.files.map { it.dbc }
                     val ids = missing.mapTo(HashSet()) { it.id }.filterTo(HashSet()) { id -> loaded.any { id in it.messages } }
                     val copies = if (ids.isEmpty()) emptyList() else AutoDecode.fromCommunity(store, known, loaded.map { d -> d.name to Dbc(d.name, d.messages.filterKeys { it in ids }) })
@@ -174,7 +174,7 @@ class SignalState(
             val given = autoResults.filter { it.confidence >= NAMED }.associateBy { Triple(it.message, it.signal.start, it.signal.size) }
             autoResults = properNames(result.getOrDefault(emptyList()).map { s ->
                 given[Triple(s.message, s.signal.start, s.signal.size)]?.takeIf { s.confidence < NAMED }
-                    ?.let { Suggestion(s.message, s.signal.renamed(it.signal.name), s.evidence, NAMED, it.messageName, s.at) } ?: s
+                    ?.let { s.copy(s.signal.renamed(it.signal.name), confidence = NAMED, messageName = it.messageName) } ?: s
             })
             // decoding by itself during a stream: what is new is said, since nobody may be looking at the list
             val fresh = autoResults.filter { it.confidence >= NAMED && key(it) !in named }
@@ -222,11 +222,11 @@ class SignalState(
                 }
                 else -> null
             }
-            if (own == null) s else Suggestion(s.message, s.signal.renamed("${prefixOf(s.message)}_$own"), s.evidence, s.confidence, s.messageName, s.at)
+            if (own == null) s else s.copy(s.signal.renamed("${prefixOf(s.message)}_$own"))
         }
         val seen = renamed.groupingBy { it.message to it.signal.name }.eachCount()
         return renamed.map { s -> if ((seen[s.message to s.signal.name] ?: 0) < 2) s
-            else Suggestion(s.message, s.signal.renamed(s.signal.name + s.signal.start), s.evidence, s.confidence, s.messageName, s.at) }
+            else s.copy(s.signal.renamed(s.signal.name + s.signal.start)) }
     }
 
     /**
@@ -329,7 +329,7 @@ class SignalState(
             val own = if (words.size > 1 && words[0].equals(prefix, true)) words.drop(1) else words
             val camel = own[0].replaceFirstChar(Char::lowercaseChar) + own.drop(1).joinToString("") { it.replaceFirstChar(Char::uppercaseChar) }
             val twin = fields.count { it.message === s.message } > 1
-            Suggestion(s.message, s.signal.renamed("${prefix}_" + camel + if (twin) s.signal.start.toString() else ""), s.evidence, NAMED, at = s.at)
+            s.copy(s.signal.renamed("${prefix}_" + camel + if (twin) s.signal.start.toString() else ""), confidence = NAMED)
         }
     }
 
@@ -362,8 +362,8 @@ class SignalState(
             ?: autoResults.firstOrNull { it.message === s.message && it.signal.isMultiplexor }?.signal
         val reason = Fill.thin(store.payloads(s.message), signal, mux, store.firstTime, store.lastTime)
         val confidence = Fill.confidence(NAMED, if (reason != null) Fill.THIN else 1.0)
-        autoResults = autoResults.filter { it !in merged }.map { if (it === s) Suggestion(it.message, signal, it.evidence + (reason?.let { r -> " · $r" } ?: ""), confidence, it.messageName, it.at) else it }
-        return key(Suggestion(s.message, signal, "", confidence, s.messageName, s.at))
+        autoResults = autoResults.filter { it !in merged }.map { if (it === s) it.copy(signal, it.evidence + (reason?.let { r -> " · $r" } ?: ""), confidence) else it }
+        return key(s.copy(signal, "", confidence))
     }
 
     /** Lowers the confidence of newly named fields in [keys] that share a stem with another of the same message (…12, …15). */
@@ -376,13 +376,13 @@ class SignalState(
         if (down.isEmpty()) return
         autoResults = autoResults.map { s ->
             if (s !in down) s
-            else Suggestion(s.message, s.signal, if ("same name as neighbouring bits" in s.evidence) s.evidence else s.evidence + " · same name as neighbouring bits", minOf(s.confidence, Fill.THIN), s.messageName, s.at)
+            else s.sameNameCapped()
         }
     }
 
     /** Gives [old] another [signal] (a name, value names), as the user or the assistant chose: listed with the named ones. */
     fun rename(old: Suggestion, signal: Signal) {
-        autoResults = autoResults.map { if (it === old) Suggestion(it.message, signal, it.evidence, maxOf(it.confidence, NAMED), it.messageName, it.at) else it }
+        autoResults = autoResults.map { if (it === old) it.copy(signal, confidence = maxOf(it.confidence, NAMED)) else it }
     }
 
     /** Turns down [fields] (an event's) whatever they are, remembered like any rejection. */
