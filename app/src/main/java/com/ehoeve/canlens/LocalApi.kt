@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import com.ehoeve.canlens.core.ApiAccess
+import com.ehoeve.canlens.core.RemoteControl
 import com.ehoeve.canlens.core.ApiLogPath
 import com.ehoeve.canlens.core.LinkLog
 import com.ehoeve.canlens.core.Signal
@@ -292,10 +293,11 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
                     JSONObject().put("build", d.build).put("metrics", d.metrics?.let { JSONArray(it.toList()) } ?: JSONObject.NULL).put("log", JSONArray(d.log().takeLast(LOG_LINES)))
                 } ?: JSONObject.NULL)
             "/list" -> listLogs(query["q"].orEmpty())
+            "/live" -> JSONObject(RemoteControl.answer("status", model.remoteState()))
             "/ble" -> JSONObject().put("linked", model.tx.linked).put("state", model.tx.bleState)
                 .put("steps", JSONArray(model.tx.bleSteps.steps().map { JSONObject().put("t", it.millis).put("time", LinkLog.clock(it.millis)).put("step", it.text) }))
             "/open" -> openLogs(query["paths"] ?: query["path"] ?: throw IOException("path= or paths= under Download/CANLens wanted"))
-            else -> throw IOException("unknown path $path: /status /messages /signals /values /changed /list /plot /stats /ble /name /rename /layout /open")
+            else -> throw IOException("unknown path $path: /status /messages /signals /values /changed /list /plot /stats /ble /live /name /rename /layout /open")
         }.toString()
     }
 

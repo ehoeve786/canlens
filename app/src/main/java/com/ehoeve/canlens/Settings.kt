@@ -1,5 +1,6 @@
 package com.ehoeve.canlens
 
+import com.ehoeve.canlens.core.RemoteControl
 import com.ehoeve.canlens.core.NamingProvider
 
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun SettingsSheet(model: AppModel, onClose: () -> Unit) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var car by remember { mutableStateOf(model.carName) }
     var keyDraft by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -157,6 +159,21 @@ fun SettingsSheet(model: AppModel, onClose: () -> Unit) {
                 }
                 TextButton(onClick = { model.newApiTokens() }) { Text("Make new tokens") }
                 Hint("New tokens lock out whoever had the old ones; the files in Downloads get the new ones.")
+            }
+
+            SectionTitle("Remote start")
+            Row(Modifier.fillMaxWidth().toggleable(model.remoteEnabled, role = Role.Switch) { model.enableRemote(it) }, verticalAlignment = Alignment.CenterVertically) {
+                Text("Let another app start and stop a live recording", Modifier.weight(1f))
+                Switch(model.remoteEnabled, null)
+            }
+            Hint("For a rule in PocketPilot or a similar app: a broadcast to ${context.packageName} with action ${RemoteControl.ACTION_START}, " +
+                "${RemoteControl.ACTION_STOP} or ${RemoteControl.ACTION_STATUS} and extra token (below); source comma or dashkit for a start. " +
+                "Starting from the background needs CANLens's battery use set to Unrestricted.")
+            if (model.remoteEnabled) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { clipboard.setText(AnnotatedString(model.remoteToken)) }) { Text("Copy token") }
+                    TextButton(onClick = { model.newRemoteToken() }) { Text("Make a new token") }
+                }
             }
 
             UploadSettings(model)

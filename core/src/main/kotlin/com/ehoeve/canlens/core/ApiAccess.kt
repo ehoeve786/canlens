@@ -35,5 +35,6 @@ object ApiAccess {
     fun newToken(random: SecureRandom = SecureRandom()): String =
         hex(ByteArray(16).also { random.nextBytes(it) })
 
-    private fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
+    /** Constant-time compare of two tokens (also used by [RemoteControl]). */
+    internal fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 }

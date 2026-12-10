@@ -26,6 +26,7 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
     <application
+        android:name=".CanLensApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -51,6 +52,14 @@
         </activity>
         <service android:name=".LiveService" android:foregroundServiceType="connectedDevice|location" android:exported="false" />
         <service android:name=".InstallService" android:foregroundServiceType="connectedDevice" android:exported="false" />
+        <!-- start, stop and status of a live recording for another app (PocketPilot); each broadcast carries the Remote start token -->
+        <receiver android:name=".RemoteControlReceiver" android:exported="true" tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="com.ehoeve.canlens.action.LIVE_START" />
+                <action android:name="com.ehoeve.canlens.action.LIVE_STOP" />
+                <action android:name="com.ehoeve.canlens.action.LIVE_STATUS" />
+            </intent-filter>
+        </receiver>
         <service android:name=".UploadJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
     </application>
 </manifest>

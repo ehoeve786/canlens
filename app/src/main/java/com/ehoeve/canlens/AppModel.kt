@@ -1,5 +1,7 @@
 package com.ehoeve.canlens
 
+import com.ehoeve.canlens.core.RemoteControl
+import com.ehoeve.canlens.core.ApiAccess
 import com.ehoeve.canlens.core.DbcMessage
 import androidx.core.content.edit
 import com.ehoeve.canlens.core.Suggestion
@@ -558,6 +560,32 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
 
+    // ---- remote start: another app (PocketPilot) starts and stops a live recording ([RemoteControlReceiver])
+
+    /** Whether other apps may start and stop a live recording, with [remoteToken]. Off by default. */
+    var remoteEnabled by mutableStateOf(preferences.getBoolean(REMOTE_ENABLED, false)); private set
+    /** The token a start, stop or status broadcast must carry; made when remote start is first turned on. */
+    var remoteToken by mutableStateOf(preferences.getString(REMOTE_TOKEN, "")!!); private set
+
+    fun enableRemote(on: Boolean) {
+        if (on && remoteToken.isEmpty()) newRemoteToken()
+        remoteEnabled = on
+        preferences.edit { putBoolean(REMOTE_ENABLED, on) }
+    }
+
+    fun newRemoteToken() {
+        remoteToken = ApiAccess.newToken()
+        preferences.edit { putString(REMOTE_TOKEN, remoteToken) }
+    }
+
+    /** The live stream as [RemoteControl] sees it; a source's name is its [LiveSource] name in lower case. */
+    fun remoteState(): RemoteControl.State {
+        val streaming = live.source != LiveSource.NONE
+        // frames of a stream only: an open log's are not a recording's
+        return RemoteControl.State(live.source.takeIf { streaming }?.name?.lowercase(), live.recording,
+            if (streaming) store.frameCount else 0, live.flowing, live.recordingArmed)
+    }
+
     // ---- the local API, for an assistant in Termux ([LocalApi])
 
     /** Whether the local API runs: off until turned on in Settings. */
@@ -1040,6 +1068,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun clearCompare() { other = null; mine = null; otherName = "" }
 
+    // Never called now that the model lives as long as the process ([CanLensApp]); kept for a model made in a test.
     override fun onCleared() { tx.close(); guided.close(); live.stop(); api.stop(); session.close() }
 
     init {
@@ -1051,6 +1080,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        const val REMOTE_ENABLED = "remoteEnabled"
+        const val REMOTE_TOKEN = "remoteToken"
         /** A merged recording's buses are numbered from here: bus 1 of the first merged log is bus 11. */
         const val MERGED_BUS = 10
         private val PLOT_ITEM = Regex("""\b(\d{1,3}):(?:0x)?([0-9A-Fa-f]{1,8}):([A-Za-z_]\w*)""")

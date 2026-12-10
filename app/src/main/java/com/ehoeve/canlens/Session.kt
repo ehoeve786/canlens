@@ -196,6 +196,8 @@ class SessionState(private val model: AppModel, private val context: Context, pr
 
     private fun load(starting: Boolean, json: JSONObject? = read()) {
         if (json == null) { if (!starting) model.closeLogs(); return }
+        // a stream started before the file was read (a remote start, a quick tap on Live) keeps the screen: loading would stop it
+        if (starting && model.live.source != LiveSource.NONE) { holding = false; return }
         fun uris(key: String) = json.optJSONArray(key)?.let { list -> List(list.length()) { Uri.parse(list.getString(it)) } }.orEmpty()
         val logs = uris("logs")
         // a log that crashed the app while it was reopened at the start is not tried again
