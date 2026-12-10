@@ -36,6 +36,8 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
         val log: List<Pair<Step, String>>,
         /** The commit the new build names (its `V` line), when it gives one. */
         val commit: String? = null,
+        /** Facts for the shared report that the short step lines leave out (slots, reset), in order. */
+        val facts: List<String> = emptyList(),
     ) {
         /** The upload's share done, 0..1; 0 until its size is known. */
         val fraction: Float get() = if (total > 0) (sent.toDouble() / total).toFloat().coerceIn(0f, 1f) else 0f
@@ -67,6 +69,10 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
     private var oldFirmware = false
     private val log = ArrayDeque<Pair<Step, String>>()
     private var commit: String? = null
+    private val facts = ArrayList<String>()
+
+    /** A fact for the shared report only (which slot, which reset): the dialog's lines stay short. */
+    @Synchronized fun fact(text: String) { facts += text }
 
     /** The new build named [commit] in its `V` line. */
     @Synchronized fun commit(commit: String?) { this.commit = commit }
@@ -122,7 +128,9 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
         total = size
         if (bytes >= size && uploadEndMs == 0L) {
             uploadEndMs = clock()
-            detail(Step.UPLOAD, "Uploaded ${size / 1024} KiB in %.1f s".format(java.util.Locale.US, (uploadEndMs - uploadStartMs) / 1000.0))
+            // from the step's start: dashkitd's first report comes only after the first 16 KiB
+            val from = rows[Step.UPLOAD.ordinal].startMs.takeIf { it > 0 } ?: uploadStartMs
+            detail(Step.UPLOAD, "Uploaded ${size / 1024} KiB in %.1f s".format(java.util.Locale.US, (uploadEndMs - from) / 1000.0))
         }
     }
 
@@ -132,7 +140,7 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
     @Synchronized fun snapshot(): Snapshot {
         val seconds = ((if (uploadEndMs != 0L) uploadEndMs else clock()) - uploadStartMs) / 1000.0
         val rate = if (uploadStartMs == 0L || seconds <= 0) 0.0 else (sent - uploadStartBytes) / seconds
-        return Snapshot(rows.toList(), sent, total, rate, finished, failed, failed != null && oldFirmware, log.toList(), commit)
+        return Snapshot(rows.toList(), sent, total, rate, finished, failed, failed != null && oldFirmware, log.toList(), commit, facts.toList())
     }
 
     private fun close(index: Int, state: State, detail: String?, now: Long) {

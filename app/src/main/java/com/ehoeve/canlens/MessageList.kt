@@ -455,7 +455,7 @@ private fun InstallProgress(model: AppModel) {
 @Composable
 internal fun InstallContent(snap: InstallSteps.Snapshot, app: EspImage.App?, now: Long) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!snap.finished && app != null) Hint("${app.project} ${app.version}".trim())
+        if ((!snap.finished || snap.failed != null) && app != null) Hint("${app.project} ${app.version}".trim())
         for (row in snap.rows) InstallStepRow(row, snap, now)
         val summary = snap.summary(app?.version.orEmpty())
         if (summary != null) Text(summary, style = MaterialTheme.typography.bodyMedium)
@@ -482,10 +482,11 @@ private fun InstallStepRow(row: InstallSteps.Row, snap: InstallSteps.Snapshot, n
                 Text(row.step.title, Modifier.weight(1f), color = if (pending) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                 if (!pending) Text("%.1f s".format(row.elapsedMs(now) / 1000.0), fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
             }
-            // one line; a failure says all of why
-            if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall, maxLines = if (failed) Int.MAX_VALUE else 1,
+            // short; a failure says all of why, and a running step's news ("Stopped at …") gets a second line
+            if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall, maxLines = if (failed) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-            if (row.step == InstallSteps.Step.UPLOAD && row.state == InstallSteps.State.ACTIVE && snap.total > 0) {
+            // while it runs, and where it stopped when it failed
+            if (row.step == InstallSteps.Step.UPLOAD && (row.state == InstallSteps.State.ACTIVE || failed) && snap.total > 0) {
                 LinearProgressIndicator(progress = { snap.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
                 Text("${snap.sent / 1024} / ${snap.total / 1024} KiB · ${(snap.fraction * 100).toInt()} %", fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
             }
@@ -512,6 +513,7 @@ private fun installReport(snap: InstallSteps.Snapshot, app: EspImage.App?): Stri
         appendLine("${row.state.name.lowercase()}: ${row.step.title}$time${if (row.detail.isNotEmpty()) " - ${row.detail}" else ""}")
     }
     if (snap.total > 0) appendLine("Upload: ${snap.sent} of ${snap.total} bytes, ${(snap.bytesPerSecond / 1024).toInt()} KiB/s")
+    for (fact in snap.facts) appendLine(fact)
     var step: InstallSteps.Step? = null
     for ((at, line) in snap.log) {
         if (at != step) { appendLine(); appendLine("DashKit log, ${at.title}:"); step = at }

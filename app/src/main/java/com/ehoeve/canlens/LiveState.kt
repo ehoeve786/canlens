@@ -372,9 +372,9 @@ class LiveState(
 
         fun readUpdate(line: String, steps: InstallSteps) {
             when (val u = FirmwareLog.update(line) ?: return) {
-                is FirmwareLog.Update.Begin -> target = u.slot
+                is FirmwareLog.Update.Begin -> { target = u.slot; steps.fact("Writing ${u.bytes / 1024} KiB into ${u.slot}") }
                 FirmwareLog.Update.Written -> steps.start(InstallSteps.Step.CHECK, "Verifying")
-                is FirmwareLog.Update.Verified -> next = u.slot
+                is FirmwareLog.Update.Verified -> { next = u.slot; steps.fact("Verified; boots ${u.slot} next") }
                 is FirmwareLog.Update.Stopped -> steps.detail(steps.current() ?: InstallSteps.Step.CHECK, "Stopped at ${u.got / 1024} KiB: ${u.why}")
                 is FirmwareLog.Update.Restarting -> if (!u.answered) steps.detail(InstallSteps.Step.CHECK, "Restarting; its answer couldn't be sent")
             }
@@ -441,6 +441,8 @@ class LiveState(
             pump()
             if (bootFailed()) return
             if (steps.current() == InstallSteps.Step.RESTART && (facts.boot != null || facts.reset != null || status.builds > builds || status.metricsLines > metrics)) {
+                facts.boot?.let { b -> steps.fact("Booted ${b.running} (${b.state}), reset: ${FirmwareLog.resetName(b.reset)}") }
+                    ?: facts.reset?.let { steps.fact("Reset: ${FirmwareLog.resetName(it)}") }
                 steps.done(InstallSteps.Step.RESTART, "Back after ${seconds()} s")
                 steps.start(InstallSteps.Step.BUILD, "Waiting for its build")
                 update()
@@ -457,6 +459,7 @@ class LiveState(
                 }
                 val commit = EspImage.commitOf(said)
                 steps.commit(commit)
+                steps.fact("Runs $said" + (facts.boot?.let { " from ${it.running}" } ?: ""))
                 steps.done(InstallSteps.Step.BUILD, "Runs the new build" + (commit?.let { " ($it)" } ?: ""))
                 steps.start(InstallSteps.Step.RUNNING, "Waiting for it to report")
                 metricsAtBuild = status.metricsLines
@@ -501,7 +504,7 @@ class LiveState(
             if (!withBootLines) {
                 if (metricsAtMark < 0 && System.nanoTime() - runningAt >= STAYS_MS * 1_000_000) metricsAtMark = status.metricsLines
                 if (metricsAtMark >= 0 && status.metricsLines > metricsAtMark) {
-                    steps.done(InstallSteps.Step.STAYS, "Still up after ${STAYS_MS / 1000} s")
+                    steps.done(InstallSteps.Step.STAYS, "Kept running")
                     return
                 }
             }
@@ -513,7 +516,7 @@ class LiveState(
     }
 
     private fun installSummary(end: InstallSteps.Snapshot, app: EspImage.App): String {
-        val failed = end.failed ?: return "Firmware installed through the comma: the DashKit runs ${app.build}"
+        val failed = end.failed ?: return end.summary(app.version).orEmpty()
         val why = end.rows[failed.ordinal].detail
         return "Install stopped at \"${failed.title}\": $why" + if (end.oldFirmwareRuns) " (the DashKit still runs its old firmware)" else ""
     }
