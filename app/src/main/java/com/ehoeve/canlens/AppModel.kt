@@ -558,6 +558,30 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
 
+    // ---- remote start: another app (PocketPilot) starts and stops a live recording ([RemoteControlReceiver])
+
+    /** Whether other apps may start and stop a live recording, with [remoteToken]. Off by default. */
+    var remoteEnabled by mutableStateOf(preferences.getBoolean(REMOTE_ENABLED, false)); private set
+    /** The token a start, stop or status broadcast must carry; made when remote start is first turned on. */
+    var remoteToken by mutableStateOf(preferences.getString(REMOTE_TOKEN, "")!!); private set
+
+    fun enableRemote(on: Boolean) {
+        if (on && remoteToken.isEmpty()) newRemoteToken()
+        remoteEnabled = on
+        preferences.edit { putBoolean(REMOTE_ENABLED, on) }
+    }
+
+    fun newRemoteToken() {
+        remoteToken = com.ehoeve.canlens.core.ApiAccess.newToken()
+        preferences.edit { putString(REMOTE_TOKEN, remoteToken) }
+    }
+
+    /** The live stream as [com.ehoeve.canlens.core.RemoteControl] sees it. */
+    fun remoteState() = com.ehoeve.canlens.core.RemoteControl.State(
+        when (live.source) { LiveSource.COMMA -> "comma"; LiveSource.DASHKIT -> "dashkit"; LiveSource.NONE -> null },
+        live.recording, store.frameCount, live.flowing,
+    )
+
     // ---- the local API, for an assistant in Termux ([LocalApi])
 
     /** Whether the local API runs: off until turned on in Settings. */
@@ -1043,7 +1067,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() { tx.close(); guided.close(); live.stop(); api.stop(); session.close() }
 
     init {
-        session.restore()
+        // a model made by a remote start doesn't reopen the last session: loading it would stop the stream just asked for
+        if ((application as? CanLensApp)?.remoteStart == true) session.skipRestore() else session.restore()
         // recordings left from before (a crash, no network when the last one ended)
         Uploads.schedule(context)
         // last: a request may come in at once, and reads everything above
@@ -1051,6 +1076,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        const val REMOTE_ENABLED = "remoteEnabled"
+        const val REMOTE_TOKEN = "remoteToken"
         /** A merged recording's buses are numbered from here: bus 1 of the first merged log is bus 11. */
         const val MERGED_BUS = 10
         private val PLOT_ITEM = Regex("""\b(\d{1,3}):(?:0x)?([0-9A-Fa-f]{1,8}):([A-Za-z_]\w*)""")

@@ -5,10 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 
 class MainActivity : ComponentActivity() {
-    private val model: AppModel by viewModels()
+    // the process's model, not the screen's: a stream started by another app is the one shown ([CanLensApp])
+    private val model: AppModel get() = (application as CanLensApp).model
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

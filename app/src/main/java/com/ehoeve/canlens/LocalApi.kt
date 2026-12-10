@@ -292,10 +292,11 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
                     JSONObject().put("build", d.build).put("metrics", d.metrics?.let { JSONArray(it.toList()) } ?: JSONObject.NULL).put("log", JSONArray(d.log().takeLast(LOG_LINES)))
                 } ?: JSONObject.NULL)
             "/list" -> listLogs(query["q"].orEmpty())
+            "/live" -> JSONObject(com.ehoeve.canlens.core.RemoteControl.answer("status", model.remoteState()))
             "/ble" -> JSONObject().put("linked", model.tx.linked).put("state", model.tx.bleState)
                 .put("steps", JSONArray(model.tx.bleSteps.steps().map { JSONObject().put("t", it.millis).put("time", LinkLog.clock(it.millis)).put("step", it.text) }))
             "/open" -> openLogs(query["paths"] ?: query["path"] ?: throw IOException("path= or paths= under Download/CANLens wanted"))
-            else -> throw IOException("unknown path $path: /status /messages /signals /values /changed /list /plot /stats /ble /name /rename /layout /open")
+            else -> throw IOException("unknown path $path: /status /messages /signals /values /changed /list /plot /stats /ble /live /name /rename /layout /open")
         }.toString()
     }
 

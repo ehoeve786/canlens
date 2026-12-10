@@ -9,7 +9,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -27,7 +26,7 @@ class AppScreensTest {
 
     private val folder = "emutest-fixtures"
 
-    private val model: AppModel get() = ViewModelProvider(compose.activity)[AppModel::class.java]
+    private val model: AppModel get() = (compose.activity.application as CanLensApp).model
 
     @After fun cleanUp() { TestStore.delete(folder) }
 

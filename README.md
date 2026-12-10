@@ -46,11 +46,29 @@ An Android app for reverse engineering CAN buses: reads logs and live streams, d
 - **DashKit firmware through the comma** (live sheet › comma's setup; no live stream needed, the comma is reached at the address there, where it was found last, or by a search of the phone's Wi-Fi): the app-only `.bin` goes to dashkitd on the comma (TCP 62402, with the install token from the comma's `/data/tools/dashkit-ota-token`), which checks the token and the image's sha256, then runs the firmware's own USB install on the port it holds. It works while driving: until the DashKit is back (about a minute), openpilot's lane-change check has no DAS_lanes from it and holds lane changes back; nothing else openpilot drives with comes from the DashKit. CANLens shows the file's project, version and build time first, then each step as it goes (finding the comma, its answer, the upload as the DashKit writes it with bytes, % and KiB/s, its image check, the restart, the new build, its metrics, and still up 10 s later, when the firmware keeps the new slot), each with its time and the DashKit's own log lines (*Share log* sends the whole install as text); it goes on with the screen off or the app in the background, with its progress in a notification. After the restart watches dashkitd's DashKit lines (port 62401, its own connection) and waits up to a minute for the DashKit's build line to name the new build and for a fresh metrics line, and says which didn't come. Firmware that logs its update and boot shows more: the slot it writes and its verify result, the reset reason and slot it booted (a crash, watchdog or failed slot is named as the reason it went back), and its own "confirmed valid" line as the end. The DashKit falls back to its old slot if the new firmware doesn't start.
 - **Sending through the DashKit** (Message tab › Send; over USB while the DashKit is the live source, else over Bluetooth, which leaves the DashKit's USB port to the comma 3X and uses the pairing DashPilot made; the Bluetooth link closes while CANLens is out of view, unless something is being sent over it, and opens again on return): one frame, the same frame repeated, a message's frames between marks A and B again, or each bit flipped in turn. Transmitting has to be armed. The firmware sends an id the car's own modules also send only right after the car's frame of that id, and drops the frame if no such moment comes: two senders of one id that start together can knock a module off the bus. Repeating, replaying and flipping bits are offered only while a decoded gear signal says Park, and never for messages that steer, brake, drive, restrain or carry the stalks. Sending one frame asks a second time when it is such a message, one no DBC names, or the car isn't reported in Park. Frames go out as written: counters and checksums are not updated.
 
+## Remote start (PocketPilot and similar)
+
+Another app can start and stop a live recording, for example a rule that starts it when the phone connects to the car's or the DashKit's Bluetooth and stops it a couple of minutes after it disconnects. Off until *Remote start* is turned on in Settings, which makes a token (*Copy token*; *Make a new token* locks out the old one). Each request is an explicit broadcast to `com.ehoeve.canlens` with extra `token`:
+
+| Action | Extras | Does |
+|---|---|---|
+| `com.ehoeve.canlens.action.LIVE_START` | `source` = `comma` (default) or `dashkit`; `address` (comma, optional) | starts the stream, which records from its first frame; a stream of that source already running is left as it is (recording turned on if it was off) |
+| `com.ehoeve.canlens.action.LIVE_STOP` | — | stops the stream and closes its recording; nothing running: nothing done |
+| `com.ehoeve.canlens.action.LIVE_STATUS` | — | changes nothing |
+
+The answer is the broadcast's result: a code (200, 400 bad action or source, 403 off or wrong token, 409 the other source is running, 503 Android refused the start) and JSON `{"result","source","recording","frames","flowing"}` (or `{"error"}`), with the state before the action. `am broadcast` prints both:
+
+```
+am broadcast -a com.ehoeve.canlens.action.LIVE_START -p com.ehoeve.canlens --es token <token> --es source comma
+```
+
+The local API's `/live` (read token) gives the same status. Starting with no screen open needs CANLens's battery use set to **Unrestricted** (Android 12+ lets only exempt apps start a foreground service from the background); without it the answer is 503. Started that way, the stream runs without the location service type, so the phone's GPS (bus 9) stays quiet until CANLens is opened. Leaving CANLens's screen no longer stops a stream: its notification's *Stop* does.
+
 ## Assistant API (Termux)
 
 For an assistant working in the phone's own Termux, CANLens can answer HTTP on the loopback address `[::1]:62403` (not reachable from the network). It is off until turned on in Settings (the gear at the top). Every request needs a token as `t=`:
 
-- the **read token**, in `Download/CANLens/api-token.txt` while the API is on, only looks: `/status`, `/messages?q=`, `/signals?q=` (or `key=`), `/values?keys=&from=&to=`, `/changed?from=&to=`, `/stats`, `/list?q=`, `/ble` (the DashKit Bluetooth link's last 50 steps with times, also under *Show the Bluetooth link log* in the Send sheet);
+- the **read token**, in `Download/CANLens/api-token.txt` while the API is on, only looks: `/status`, `/messages?q=`, `/signals?q=` (or `key=`), `/values?keys=&from=&to=`, `/changed?from=&to=`, `/stats`, `/list?q=`, `/ble` (the DashKit Bluetooth link's last 50 steps with times, also under *Show the Bluetooth link log* in the Send sheet), `/live` (the live stream: source, recording file, frames, flowing);
 - the **full token** may also change things: `/rename` and `/layout` (both write the DBC the app has loaded), `/name`, `/plot` and `/open` (loads a log under `Download/CANLens`). It works only while *Allow changes* is on in Settings, and only then is it in `Download/CANLens/api-token-write.txt`.
 
 ```

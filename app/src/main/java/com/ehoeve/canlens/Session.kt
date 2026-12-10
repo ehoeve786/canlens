@@ -175,6 +175,9 @@ class SessionState(private val model: AppModel, private val context: Context, pr
 
     fun setReopen(on: Boolean) { reopenAtStart = on; preferences.edit { putBoolean("reopenAtStart", on) } }
 
+    /** At the start of the app by a remote start: the last session is not reopened, and saving may go ahead. */
+    fun skipRestore() { holding = false }
+
     /** At the start of the app: the session it was left in. */
     fun restore() {
         if (!reopenAtStart) { holding = false; return }
