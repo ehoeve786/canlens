@@ -3,6 +3,7 @@ package com.ehoeve.canlens.core
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,6 +19,18 @@ class StoreTest {
         val frames = ArrayList<Pair<Long, ByteArray>>()
         val format = LogReader.read(bytes.inputStream(), { t, _, _, d, o, n -> frames += t to d.copyOfRange(o, o + n); true })
         return format to frames
+    }
+
+    @Test fun aWriterStopsOwningTheStoreWhenItIsCleared() {
+        val store = FrameStore()
+        val mine = store.owner
+        assertEquals(true, store.ifOwner(mine) { store.frame(0, 0, 0x100, bytes("01"), 0, 1) })
+        // a live stream starts: it clears the store and owns it; a log still loading writes nothing more
+        store.clear()
+        assertNull(store.ifOwner(mine) { store.frame(1_000_000_000_000, 0, 0x100, bytes("01"), 0, 1) })
+        assertEquals(0L, store.frameCount)
+        assertEquals(false, store.truncated)
+        assertEquals(true, store.ifOwner(store.owner) { true })
     }
 
     @Test fun liveFramesThatArriveOutOfOrderKeepTheStoreInTimeOrder() {

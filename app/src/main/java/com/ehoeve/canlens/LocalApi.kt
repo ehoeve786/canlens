@@ -414,7 +414,7 @@ class LocalApi(private val model: AppModel, private val context: Context, privat
         runBlocking {
             withContext(Dispatchers.Main) {
                 if (model.busy) throw IOException("busy: a load is already in progress")
-                model.openLogs(uris) { done.complete(Unit) }
+                model.openLogs(uris) { loaded -> if (loaded) done.complete(Unit) else done.completeExceptionally(IOException("a live stream started; the log was not opened")) }
             }
             withTimeout(OPEN_TIMEOUT_MS) { done.await() }
         }

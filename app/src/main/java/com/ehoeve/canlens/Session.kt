@@ -194,6 +194,12 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         preferences.edit { putString("session", name) }
     }
 
+    /** The session is not put back: no restore left marked as running, and not saved over until something is open. */
+    private fun giveUp() {
+        preferences.edit { putBoolean(RESTORING, false) }
+        holding = false
+    }
+
     private fun load(starting: Boolean, json: JSONObject? = read()) {
         if (json == null) { if (!starting) model.closeLogs(); return }
         // a stream started before the file was read (a remote start, a quick tap on Live) keeps the screen: loading would stop it
@@ -201,11 +207,7 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         fun uris(key: String) = json.optJSONArray(key)?.let { list -> List(list.length()) { Uri.parse(list.getString(it)) } }.orEmpty()
         val logs = uris("logs")
         // a log that crashed the app while it was reopened at the start is not tried again
-        if (starting && preferences.getBoolean(RESTORING, false)) {
-            preferences.edit { putBoolean(RESTORING, false) }
-            holding = false
-            return
-        }
+        if (starting && preferences.getBoolean(RESTORING, false)) { giveUp(); return }
         val settle = { apply(json); preferences.edit { putBoolean(RESTORING, false) } }
         if (logs.isEmpty()) { if (!starting) model.closeLogs(); settle(); return }
         // written before the logs are opened, not later: if opening one crashes the app, the next start must see it
@@ -218,10 +220,13 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         val merges = sizes.map { size -> merged.subList(at, at + size).also { at += size } }
         // with no frames to merge onto (the main log didn't load), the merges stay in the session for the next time
         fun merge(index: Int) {
+            // a stream that took the store (a merge before this one failed for it) keeps the screen
+            if (model.live.source != LiveSource.NONE) { giveUp(); return }
             if (index < merges.size && model.store.frameCount == 0L) model.keepMerges(merges.subList(index, merges.size))
             if (index == merges.size || model.store.frameCount == 0L) settle() else model.mergeLogs(merges[index], true) { merge(index + 1) }
         }
-        model.openLogs(logs, from, json.optInt("skip")) { merge(0) }
+        // a stream that started while the logs loaded keeps the screen, as above
+        model.openLogs(logs, from, json.optInt("skip")) { loaded -> if (loaded) merge(0) else giveUp() }
     }
 
     /** Puts back what was set up; runs after the session's logs are loaded, when every part has been reset for them. */

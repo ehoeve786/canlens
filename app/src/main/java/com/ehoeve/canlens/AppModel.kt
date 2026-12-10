@@ -107,12 +107,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Keeps a session's merges whose log isn't open (its main log didn't load): saved with it, tried again next time. */
     fun keepMerges(merges: List<List<Uri>>) { mergedLogs = mergedLogs + merges }
 
-    /** [then] runs once the logs are loaded and every part was reset for them. */
-    fun openLogs(uris: List<Uri>, from: Long? = null, skip: Int = 0, then: () -> Unit = {}) {
+    /**
+     * [then] runs once the logs are loaded and every part was reset for them; with false when a live stream (or anything
+     * else that cleared the store) took the store first, and nothing of the load is shown.
+     */
+    fun openLogs(uris: List<Uri>, from: Long? = null, skip: Int = 0, then: (loaded: Boolean) -> Unit = {}) {
         if (uris.isEmpty() || busy) return
         keepReadable(uris)
         logs = uris; mergedLogs = emptyList(); session.part = from; session.partSkip = skip
         live.stop()
+        // cleared here, on the main thread: a stream started later (a tap on Live, a remote start) clears it again and owns it,
+        // and the load, writing only while it owns the store, stops
+        val mine = synchronized(store) { store.clear(); store.dropOldest = false; store.owner }
+        fun superseded() = store.owner != mine
         clearCompare()
         busy = true
         viewModelScope.launch {
@@ -122,8 +129,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             var atEnd = 0
             var dashKit = emptyList<Pair<String, Uri>>()
             withContext(Dispatchers.IO) {
-                store.clear()
-                store.dropOldest = false
                 // the next part of a log too big to load at once: the frames before [from] are read past; Cancel stops the reading
                 cancelling = false
                 var read = 0L
@@ -133,7 +138,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     read++
                     if (cancelling) false
                     else if (from != null && (time < from || (time < from + FrameStore.MICROS_PER_TICK && skipping-- > 0))) true
-                    else { val last = store.lastTime; store.frame(time, bus, id, data, offset, length).also { if (it) atEnd = if (store.lastTime == last) atEnd + 1 else 1 } }
+                    else store.ifOwner(mine) { val last = store.lastTime; store.frame(time, bus, id, data, offset, length).also { if (it) atEnd = if (store.lastTime == last) atEnd + 1 else 1 } } ?: false
                 }
                 // route segments in order: natural sort puts --2-- before --10--
                 val picked = uris.map { context.displayName(it) to it }.sortedWith { a, b -> naturalCompare(a.first, b.first) }
@@ -141,8 +146,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 dashKit = if (picked.size < 2) emptyList() else picked.filter { !hasBus(it.second, 2) }.takeIf { it.size < picked.size }.orEmpty()
                 val files = picked - dashKit.toSet()
                 for ((index, file) in files.withIndex()) {
-                    if (cancelling) { stopped = true; break }
-                    withContext(Dispatchers.Main) { status = "Reading ${file.first} (${index + 1}/${files.size})" }
+                    if (cancelling || superseded()) { stopped = true; break }
+                    withContext(Dispatchers.Main) { if (!superseded()) status = "Reading ${file.first} (${index + 1}/${files.size})" }
                     val before = store.frameCount
                     read = 0L
                     try {
@@ -168,10 +173,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // next part it would fill memory every time, and the part after would never come
             if (dashKit.isNotEmpty()) problems += when {
                 from != null -> "DashKit log not added to this part: only the first part has it"
-                stopped -> "DashKit log not added: cancelled"
+                stopped || superseded() -> "DashKit log not added: cancelled"
                 store.truncated -> "DashKit log not added: the comma logs fill memory (open fewer of their segments with it)"
-                else -> withContext(Dispatchers.IO) { runCatching { addDashKit(dashKit) }.getOrElse { "DashKit log: ${it.message}" } }
+                else -> withContext(Dispatchers.IO) { runCatching { addDashKit(dashKit, mine) }.getOrElse { "DashKit log: ${it.message}" } }
             }
+            // the stream has the store and the screen now: nothing of this load is shown
+            if (superseded()) { busy = false; revision++; then(false); return@launch }
             if (stopped && !store.truncated) problems += "cancelled, the rest was not loaded"
             // after Cancel too the rest can be loaded as the next part: from the last frame kept, or from where this part began
             val end = if (store.frameCount > 0) store.originMicros + store.lastTime * FrameStore.MICROS_PER_TICK else from
@@ -186,7 +193,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (problems.isEmpty()) "" else "\n" + problems.joinToString("\n")
             busy = false
             revision++
-            then()
+            then(true)
         }
     }
 
@@ -203,7 +210,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * chassis bus put where a comma stream has it (3) and their sent frames on 131 / 132; their vehicle bus, which the comma
      * recorded too, is left out. Says how the clocks were matched.
      */
-    private fun addDashKit(files: List<Pair<String, Uri>>): String {
+    private fun addDashKit(files: List<Pair<String, Uri>>, owner: Int): String {
         val other = FrameStore(maxOf(1, maxChunks - store.chunks.size))
         for ((_, uri) in files) context.openDecompressed(uri).use { LogReader.read(it, other) }
         if (other.frameCount == 0L) return "DashKit log: no CAN frames"
@@ -211,7 +218,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val matched = Align.offsetMicros(store, other)
         val shift = matched ?: if (Math.abs(store.originMicros - other.originMicros) < DAY_MICROS) 0L else store.originMicros - other.originMicros
         val vehicle = store.messages.any { it.bus == 1 }
-        store.merge(other, shift) { when (it) { 0 -> 3; 1 -> if (vehicle) -1 else 1; 128 -> 131; 129 -> 132; else -> it } }
+        // a stream started meanwhile cleared the store and owns it
+        store.ifOwner(owner) { store.merge(other, shift) { when (it) { 0 -> 3; 1 -> if (vehicle) -1 else 1; 128 -> 131; 129 -> 132; else -> it } } }
+            ?: return "DashKit log not added: a live stream started"
         if (store.truncated) return "DashKit log partially added: memory limit reached (open fewer comma log segments)"
         return "DashKit log added: chassis as bus 3, " + if (matched != null) "clocks matched on shared frames (%+.3f s)".format(matched / 1e6) else "no shared frames, so its times are as recorded"
     }
@@ -242,8 +251,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * keeps its place, so the merges after it keep their buses.
      */
     fun mergeLogs(uris: List<Uri>, restoring: Boolean = false, then: () -> Unit = {}) {
+        if (live.source != LiveSource.NONE) { status = "Stop the live stream to add a log to it"; return }
         if (uris.isEmpty() || busy || store.frameCount == 0L) return
         keepReadable(uris)
+        val mine = store.owner
         busy = true
         status = "Reading the log to merge"
         val busOffset = MERGED_BUS * (mergedLogs.size + 1)
@@ -262,7 +273,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     // without frames in common: trust the two clocks if they are within a day, else line up the starts
                     val shift = matched ?: if (Math.abs(store.originMicros - other.originMicros) < DAY_MICROS) 0L else store.originMicros - other.originMicros
                     val added = other.frameCount
-                    Triple(store.merge(other, shift) { it + busOffset }, matched, added)
+                    // a stream started meanwhile cleared the store and owns it
+                    val moved = store.ifOwner(mine) { store.merge(other, shift) { it + busOffset } } ?: throw IOException("a live stream started")
+                    Triple(moved, matched, added)
                 }
             }
             result.onSuccess { (moved, matched, added) ->
@@ -277,8 +290,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     (if (matched != null) "Clocks matched on shared frames: the merged log was moved by %+.3f s.".format(matched / 1e6) else "No shared frames to match the clocks on, so the times are as recorded.") +
                     if (store.truncated || cut) "\nMemory limit reached: the end is missing." else ""
             }.onFailure {
-                if (restoring) mergedLogs = mergedLogs + listOf(uris)
-                status = "Merge: ${it.message ?: it.javaClass.simpleName}"
+                // a stream that took the store keeps its own state and status
+                if (store.owner == mine) {
+                    if (restoring) mergedLogs = mergedLogs + listOf(uris)
+                    status = "Merge: ${it.message ?: it.javaClass.simpleName}"
+                }
             }
             busy = false
             revision++
