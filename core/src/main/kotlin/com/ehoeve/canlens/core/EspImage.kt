@@ -46,8 +46,8 @@ object EspImage {
     fun sameBuild(v: String, app: App): Boolean {
         val said = squeeze(v.substringBefore(','))
         if (said != app.build && !said.startsWith(app.build + " ")) return false
-        val commit = said.removePrefix(app.build).trim()
-        return commit.isEmpty() || !COMMIT.matches(app.version) || !COMMIT.matches(commit) || commit == app.version
+        val commit = commitOf(said) ?: return true
+        return !COMMIT.matches(app.version) || commit == app.version
     }
 
     /** The commit a "V" line names after its date and time (since 2026-12-10), or null. */

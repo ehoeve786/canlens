@@ -29,7 +29,7 @@ class InstallDialogTest {
         start(Step.CHECK, "Verifying")
         log("I (900) mcp251xfd: bus1 stream 1200 frames")
         if (fail) fail(Step.CHECK, "The comma refused the image: sha256", oldFirmware = true)
-        else { commit("79567d3"); confirmed(); done(Step.STAYS, "Confirmed valid") }
+        else { commit("79567d3"); done(Step.STAYS, "Confirmed valid") }
     }.snapshot()
 
     @Test fun aGoodInstallShowsOneLinePerStepAndTheResult() {
@@ -38,7 +38,7 @@ class InstallDialogTest {
         compose.onNodeWithText("Uploaded 694 KiB in", substring = true).assertIsDisplayed()
         compose.onAllNodesWithText(raw, substring = true).assertCountEquals(0)
         // folded until asked for: the upload's line is behind the first "Details"
-        compose.onAllNodesWithText("Details (1)")[0].assertIsDisplayed().performClick()
+        compose.onAllNodesWithText("Show details (1)")[0].assertIsDisplayed().performClick()
         compose.onNodeWithText(raw, substring = true).assertIsDisplayed()
     }
 

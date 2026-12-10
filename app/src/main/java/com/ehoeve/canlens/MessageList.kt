@@ -456,43 +456,48 @@ private fun InstallProgress(model: AppModel) {
 internal fun InstallContent(snap: InstallSteps.Snapshot, app: EspImage.App?, now: Long) {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!snap.finished && app != null) Hint("${app.project} ${app.version}".trim())
-        for (row in snap.rows) {
-            val failed = row.state == InstallSteps.State.FAILED
-            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                    when (row.state) {
-                        InstallSteps.State.ACTIVE -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        InstallSteps.State.DONE -> Icon(Icons.Default.Check, "Done", tint = MaterialTheme.colorScheme.primary)
-                        InstallSteps.State.FAILED -> Icon(Icons.Default.Close, "Failed", tint = MaterialTheme.colorScheme.error)
-                        InstallSteps.State.PENDING -> Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
-                    }
-                }
-                Column(Modifier.weight(1f)) {
-                    Row {
-                        Text(row.step.title, Modifier.weight(1f), color = if (row.state == InstallSteps.State.PENDING) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                        if (row.state != InstallSteps.State.PENDING) Text("%.1f s".format(row.elapsedMs(now) / 1000.0), fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
-                    }
-                    // one line; a failure says all of why
-                    if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall, maxLines = if (failed) Int.MAX_VALUE else 1,
-                        overflow = TextOverflow.Ellipsis, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (row.step == InstallSteps.Step.UPLOAD && row.state == InstallSteps.State.ACTIVE && snap.total > 0) {
-                        LinearProgressIndicator(progress = { snap.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                        Text("${snap.sent / 1024} / ${snap.total / 1024} KiB · ${(snap.fraction * 100).toInt()} %", fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
-                    }
-                    val lines = snap.log(row.step)
-                    if (lines.isNotEmpty()) {
-                        var open by remember(row.step, failed) { mutableStateOf(failed) }
-                        Text(if (open) "Hide details" else "Details (${lines.size})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { open = !open }.padding(top = 2.dp))
-                        if (open) Text(lines.takeLast(INSTALL_LOG_SHOWN).joinToString("\n"), fontFamily = MONO, style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
-                    }
-                }
-            }
-        }
+        for (row in snap.rows) InstallStepRow(row, snap, now)
         val summary = snap.summary(app?.version.orEmpty())
         if (summary != null) Text(summary, style = MaterialTheme.typography.bodyMedium)
         else Hint("Goes on with the screen off or the app in the background; its notification shows how far it got.")
+    }
+}
+
+/** One step: its mark, title and time, its one line, the upload's bar while it runs, and its DashKit lines folded. */
+@Composable
+private fun InstallStepRow(row: InstallSteps.Row, snap: InstallSteps.Snapshot, now: Long) {
+    val failed = row.state == InstallSteps.State.FAILED
+    val pending = row.state == InstallSteps.State.PENDING
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+            when (row.state) {
+                InstallSteps.State.ACTIVE -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                InstallSteps.State.DONE -> Icon(Icons.Default.Check, "Done", tint = MaterialTheme.colorScheme.primary)
+                InstallSteps.State.FAILED -> Icon(Icons.Default.Close, "Failed", tint = MaterialTheme.colorScheme.error)
+                InstallSteps.State.PENDING -> Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Row {
+                Text(row.step.title, Modifier.weight(1f), color = if (pending) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                if (!pending) Text("%.1f s".format(row.elapsedMs(now) / 1000.0), fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
+            }
+            // one line; a failure says all of why
+            if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall, maxLines = if (failed) Int.MAX_VALUE else 1,
+                overflow = TextOverflow.Ellipsis, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (row.step == InstallSteps.Step.UPLOAD && row.state == InstallSteps.State.ACTIVE && snap.total > 0) {
+                LinearProgressIndicator(progress = { snap.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                Text("${snap.sent / 1024} / ${snap.total / 1024} KiB · ${(snap.fraction * 100).toInt()} %", fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
+            }
+            // folded like the Bluetooth link log in the Send sheet
+            val lines = snap.log(row.step)
+            if (lines.isNotEmpty()) {
+                var open by remember(row.step, failed) { mutableStateOf(failed) }
+                TextButton(onClick = { open = !open }) { Text((if (open) "Hide" else "Show") + " details (${lines.size})") }
+                if (open) Text(lines.takeLast(INSTALL_LOG_SHOWN).joinToString("\n"), fontFamily = MONO, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
@@ -507,7 +512,6 @@ private fun installReport(snap: InstallSteps.Snapshot, app: EspImage.App?): Stri
         appendLine("${row.state.name.lowercase()}: ${row.step.title}$time${if (row.detail.isNotEmpty()) " - ${row.detail}" else ""}")
     }
     if (snap.total > 0) appendLine("Upload: ${snap.sent} of ${snap.total} bytes, ${(snap.bytesPerSecond / 1024).toInt()} KiB/s")
-    if (snap.failed != null) appendLine(if (snap.oldFirmwareRuns) "The DashKit still runs its old firmware." else "The DashKit restarted: check which firmware it runs.")
     var step: InstallSteps.Step? = null
     for ((at, line) in snap.log) {
         if (at != step) { appendLine(); appendLine("DashKit log, ${at.title}:"); step = at }

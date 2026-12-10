@@ -340,7 +340,6 @@ class LiveState(
             update()
             output.write(image)
             output.flush()
-            update()
             var line: String
             do {
                 line = input.readLine()?.trim() ?: throw IOException("the comma closed the connection without an answer")
@@ -375,7 +374,7 @@ class LiveState(
             when (val u = FirmwareLog.update(line) ?: return) {
                 is FirmwareLog.Update.Begin -> target = u.slot
                 FirmwareLog.Update.Written -> steps.start(InstallSteps.Step.CHECK, "Verifying")
-                is FirmwareLog.Update.Verified -> { next = u.slot; steps.detail(InstallSteps.Step.CHECK, "Verified") }
+                is FirmwareLog.Update.Verified -> next = u.slot
                 is FirmwareLog.Update.Stopped -> steps.detail(steps.current() ?: InstallSteps.Step.CHECK, "Stopped at ${u.got / 1024} KiB: ${u.why}")
                 is FirmwareLog.Update.Restarting -> if (!u.answered) steps.detail(InstallSteps.Step.CHECK, "Restarting; its answer couldn't be sent")
             }
@@ -491,7 +490,6 @@ class LiveState(
             pump()
             if (bootFailed()) return
             if (facts.confirmed) {
-                steps.confirmed()
                 steps.done(InstallSteps.Step.STAYS, "Confirmed valid")
                 return
             }

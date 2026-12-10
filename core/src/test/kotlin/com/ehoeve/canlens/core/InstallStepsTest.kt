@@ -124,7 +124,6 @@ class InstallStepsTest {
     fun theInstallInOneLine() {
         assertNull("not ended yet", steps.snapshot().summary("0.3.2"))
         steps.commit("79567d3")
-        steps.confirmed()
         steps.done(Step.STAYS, "Confirmed valid")
         assertEquals("Installed 0.3.2 (79567d3) · confirmed valid", steps.snapshot().summary("0.3.2"))
         assertEquals("the version is the commit: said once", "Installed 79567d3 · confirmed valid", steps.snapshot().summary("79567d3"))

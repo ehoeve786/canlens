@@ -36,8 +36,6 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
         val log: List<Pair<Step, String>>,
         /** The commit the new build names (its `V` line), when it gives one. */
         val commit: String? = null,
-        /** The firmware said it keeps the new slot ("app confirmed valid"), not only that it stayed up. */
-        val confirmed: Boolean = false,
     ) {
         /** The upload's share done, 0..1; 0 until its size is known. */
         val fraction: Float get() = if (total > 0) (sent.toDouble() / total).toFloat().coerceIn(0f, 1f) else 0f
@@ -51,8 +49,9 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
         fun summary(version: String): String? = when {
             !finished -> null
             failed != null -> "${failed.title} failed · " + if (oldFirmwareRuns) "the old firmware still runs" else "check which firmware it runs"
+            // the last step's own line says how it ended: "Confirmed valid" or "Still up after 10 s"
             else -> "Installed ${version.ifEmpty { "the new firmware" }}" + (commit?.takeIf { it != version }?.let { " ($it)" } ?: "") +
-                if (confirmed) " · confirmed valid" else " · still up after 10 s"
+                rows.last().detail.takeIf { it.isNotEmpty() }?.let { " · " + it.replaceFirstChar(Char::lowercaseChar) }.orEmpty()
         }
     }
 
@@ -68,13 +67,9 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
     private var oldFirmware = false
     private val log = ArrayDeque<Pair<Step, String>>()
     private var commit: String? = null
-    private var confirmed = false
 
     /** The new build named [commit] in its `V` line. */
     @Synchronized fun commit(commit: String?) { this.commit = commit }
-
-    /** The firmware confirmed the new slot (it won't roll back). */
-    @Synchronized fun confirmed() { confirmed = true }
 
     /** Makes [step] the active one; steps before it that are still open count as done. */
     @Synchronized fun start(step: Step, detail: String = "") {
@@ -137,7 +132,7 @@ class InstallSteps(private val clock: () -> Long = System::currentTimeMillis) {
     @Synchronized fun snapshot(): Snapshot {
         val seconds = ((if (uploadEndMs != 0L) uploadEndMs else clock()) - uploadStartMs) / 1000.0
         val rate = if (uploadStartMs == 0L || seconds <= 0) 0.0 else (sent - uploadStartBytes) / seconds
-        return Snapshot(rows.toList(), sent, total, rate, finished, failed, failed != null && oldFirmware, log.toList(), commit, confirmed)
+        return Snapshot(rows.toList(), sent, total, rate, finished, failed, failed != null && oldFirmware, log.toList(), commit)
     }
 
     private fun close(index: Int, state: State, detail: String?, now: Long) {
