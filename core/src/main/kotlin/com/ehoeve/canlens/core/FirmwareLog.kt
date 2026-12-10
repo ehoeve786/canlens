@@ -32,8 +32,10 @@ object FirmwareLog {
     private val VERIFIED = Regex("""fw_update: verified, next boot: (\S+)""")
     private val STOPPED = Regex("""fw_update: stopped at (\d+) of \d+ bytes: (.*)""")
     // fields before V are read by name, so one the firmware adds (reset name, prev_uptime=…) changes nothing; V is the
-    // free-text tail, cut at its comma (", <n> ms ago" since 2026-12-09)
-    private val BOOT = Regex("""boot: (.*?) V=([^,]*)""")
+    // free-text tail, less the ", <n> ms ago" it has had since 2026-12-09 (an older ",<version>" stays). "boot: reset="
+    // as a word, so "reboot:" or a field named like it is not taken for the line
+    private val BOOT = Regex("""\bboot: (reset=.*?) V=(.*?)(?:, \d+ ms ago)?\s*$""")
+    private val DIGITS = Regex("""\d+""")
     private val FIELD = Regex("""(\w+)=(\S+)""")
     private val RESET = Regex("""reset reason=(\d+)""")
     private val CRASH_RESETS = setOf(4, 5, 6, 7, 9)
@@ -50,7 +52,8 @@ object FirmwareLog {
     fun boot(line: String): Boot? {
         val m = BOOT.find(line) ?: return null
         val f = FIELD.findAll(m.groupValues[1]).associate { it.groupValues[1] to it.groupValues[2] }
-        return Boot(f["reset"]?.toIntOrNull() ?: return null, f["running"] ?: return null, f["state"] ?: return null,
+        // the number even when a name is stuck to it ("4(panic)")
+        return Boot(f["reset"]?.let { DIGITS.find(it)?.value?.toIntOrNull() } ?: return null, f["running"] ?: return null, f["state"] ?: return null,
             f["boot"] ?: return null, f["last_invalid"]?.takeUnless { it == "none" }, m.groupValues[2].trim())
     }
 

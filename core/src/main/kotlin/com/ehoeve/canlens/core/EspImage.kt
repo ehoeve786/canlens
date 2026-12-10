@@ -39,11 +39,19 @@ object EspImage {
 
     /**
      * Whether the DashKit's "V" line text is [app]'s build. The text is `<date> <time>`, perhaps followed by
-     * `,<version>` or, since 2026-12-10, ` <short commit>` (`-dirty` possible). The image holds no commit, so the date
-     * and time decide. The date comes from __DATE__, which pads a one-digit day with a space: spaces are squeezed.
+     * `,<version>` or, since 2026-12-10, ` <short commit>` (`-dirty` possible). The date and time decide; when the
+     * image's version is itself a commit (ESP-IDF's default, `git describe`) and the line names one, they must agree too.
+     * The date comes from __DATE__, which pads a one-digit day with a space: spaces are squeezed.
      */
-    fun sameBuild(v: String, app: App): Boolean =
-        squeeze(v.substringBefore(',')).let { it == app.build || it.startsWith(app.build + " ") }
+    fun sameBuild(v: String, app: App): Boolean {
+        val said = squeeze(v.substringBefore(','))
+        if (said != app.build && !said.startsWith(app.build + " ")) return false
+        val commit = said.removePrefix(app.build).trim()
+        return commit.isEmpty() || !COMMIT.matches(app.version) || !COMMIT.matches(commit) || commit == app.version
+    }
+
+    /** A short git commit as the firmware prints it: hex, perhaps `-dirty`. */
+    private val COMMIT = Regex("[0-9a-f]{7,12}(-dirty)?")
 
     private val SPACES = Regex("\\s+")
 
