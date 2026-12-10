@@ -31,7 +31,12 @@ object FirmwareLog {
     private val BEGIN = Regex("""fw_update: begin: (\d+) bytes into (\S+)""")
     private val VERIFIED = Regex("""fw_update: verified, next boot: (\S+)""")
     private val STOPPED = Regex("""fw_update: stopped at (\d+) of \d+ bytes: (.*)""")
-    private val BOOT = Regex("""boot: reset=(\d+) running=(\S+) state=(\S+) boot=(\S+) last_invalid=(\S+) V=(.*)""")
+    // fields before V are read by name, so one the firmware adds (reset name, prev_uptime=…) changes nothing; V is the
+    // free-text tail, less the ", <n> ms ago" it has had since 2026-12-09 (an older ",<version>" stays). "boot: reset="
+    // as a word, so "reboot:" or a field named like it is not taken for the line
+    private val BOOT = Regex("""\bboot: (reset=.*?) V=(.*?)(?:, \d+ ms ago)?\s*$""")
+    private val DIGITS = Regex("""\d+""")
+    private val FIELD = Regex("""(\w+)=(\S+)""")
     private val RESET = Regex("""reset reason=(\d+)""")
     private val CRASH_RESETS = setOf(4, 5, 6, 7, 9)
 
@@ -44,9 +49,12 @@ object FirmwareLog {
         return null
     }
 
-    fun boot(line: String): Boot? = BOOT.find(line)?.let { m ->
-        val g = m.groupValues
-        Boot(g[1].toInt(), g[2], g[3], g[4], g[5].takeUnless { it == "none" }, g[6].trim())
+    fun boot(line: String): Boot? {
+        val m = BOOT.find(line) ?: return null
+        val f = FIELD.findAll(m.groupValues[1]).associate { it.groupValues[1] to it.groupValues[2] }
+        // the number even when a name is stuck to it ("4(panic)")
+        return Boot(f["reset"]?.let { DIGITS.find(it)?.value?.toIntOrNull() } ?: return null, f["running"] ?: return null, f["state"] ?: return null,
+            f["boot"] ?: return null, f["last_invalid"]?.takeUnless { it == "none" }, m.groupValues[2].trim())
     }
 
     /** The reset reason of a "firmware starting" line, or null. */

@@ -38,12 +38,24 @@ object EspImage {
     fun sha256(image: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(image))
 
     /**
-     * Whether the DashKit's "V" line text (`<date> <time>`, perhaps with `,<version>` after it) is [app]'s build. The
-     * date comes from __DATE__, which pads a one-digit day with a space: spaces are squeezed before comparing.
+     * Whether the DashKit's "V" line text is [app]'s build. The text is `<date> <time>`, perhaps followed by
+     * `,<version>` or, since 2026-12-10, ` <short commit>` (`-dirty` possible). The date and time decide; when the
+     * image's version is itself a commit (ESP-IDF's default, `git describe`) and the line names one, they must agree too.
+     * The date comes from __DATE__, which pads a one-digit day with a space: spaces are squeezed.
      */
-    fun sameBuild(v: String, app: App): Boolean = squeeze(v.substringBefore(',')) == app.build
+    fun sameBuild(v: String, app: App): Boolean {
+        val said = squeeze(v.substringBefore(','))
+        if (said != app.build && !said.startsWith(app.build + " ")) return false
+        val commit = said.removePrefix(app.build).trim()
+        return commit.isEmpty() || !COMMIT.matches(app.version) || !COMMIT.matches(commit) || commit == app.version
+    }
 
-    private fun squeeze(text: String) = text.trim().replace(Regex("\\s+"), " ")
+    /** A short git commit as the firmware prints it: hex, perhaps `-dirty`. */
+    private val COMMIT = Regex("[0-9a-f]{7,12}(-dirty)?")
+
+    private val SPACES = Regex("\\s+")
+
+    private fun squeeze(text: String) = text.trim().replace(SPACES, " ")
 
     private fun int(b: ByteArray, at: Int) =
         (b[at].toInt() and 0xFF) or (b[at + 1].toInt() and 0xFF shl 8) or (b[at + 2].toInt() and 0xFF shl 16) or (b[at + 3].toInt() shl 24)

@@ -44,6 +44,29 @@ class EspImageTest {
     }
 
     @Test
+    fun matchesTheVLineWithACommitAfterTheTime() {
+        val app = EspImage.app(image())!!
+        assertTrue(EspImage.sameBuild("Dec  6 2026 21:04:05 03b507c", app))
+        assertTrue(EspImage.sameBuild("Dec 6 2026 21:04:05 03b507c-dirty", app))
+        assertFalse("a real rollback", EspImage.sameBuild("Dec  5 2026 21:04:05 28dca85", app))
+        assertFalse(EspImage.sameBuild("Dec  6 2026 21:04:04 03b507c", app))
+        assertFalse(EspImage.sameBuild("Dec  6 2026", app))
+        val byCommit = EspImage.app(image().also { b -> "03b507c".toByteArray().copyInto(b, 48); b[48 + 7] = 0 })!!
+        assertTrue(EspImage.sameBuild("Dec  6 2026 21:04:05 03b507c", byCommit))
+        assertFalse("same second, another commit", EspImage.sameBuild("Dec  6 2026 21:04:05 28dca85", byCommit))
+    }
+
+    @Test
+    fun aBootLinesBuildMatchesTheImage() {
+        val app = EspImage.app(image())!!
+        val boot = FirmwareLog.boot("I (402) main: boot: reset=3 (software) prev_uptime=812s running=ota_1 state=pending boot=ota_1 last_invalid=none V=Dec  6 2026 21:04:05 03b507c, 12 ms ago")!!
+        assertTrue(EspImage.sameBuild(boot.build, app))
+        val old = FirmwareLog.boot("I (300) main: boot: reset=4 running=ota_0 state=valid boot=ota_0 last_invalid=ota_1 V=Dec  5 2026 21:04:05,0.3.1")!!
+        assertEquals("an older version suffix is kept", "Dec  5 2026 21:04:05,0.3.1", old.build)
+        assertFalse(EspImage.sameBuild(old.build, app))
+    }
+
+    @Test
     fun hashesAsSha256Hex() {
         assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", EspImage.sha256(ByteArray(0)))
     }
