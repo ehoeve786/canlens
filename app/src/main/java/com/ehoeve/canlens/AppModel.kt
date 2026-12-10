@@ -149,6 +149,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                         // in the next part a file may lie wholly before [from]: it has frames, just none kept
                         val empty = if (from == null) store.frameCount == before else read == 0L
                         if (empty) problems += "${file.first}: no CAN frames"
+                    } catch (e: java.io.FileNotFoundException) {
+                        // the usual case: a session's recording that the upload took off the phone once GitHub had it
+                        if (!cancelling) problems += "${file.first}: no longer on the phone. A recording is removed once the upload " +
+                            "has checked it on GitHub; open it from Download or get it from the recordings release."
                     } catch (e: Exception) {
                         // a reader stopped by Cancel may throw: that is no fault of the file
                         if (!cancelling) problems += "${file.first}: ${e.message ?: e.javaClass.simpleName}"
