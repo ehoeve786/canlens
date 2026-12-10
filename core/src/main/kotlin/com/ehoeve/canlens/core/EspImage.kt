@@ -50,6 +50,9 @@ object EspImage {
         return commit.isEmpty() || !COMMIT.matches(app.version) || !COMMIT.matches(commit) || commit == app.version
     }
 
+    /** The commit a "V" line names after its date and time (since 2026-12-10), or null. */
+    fun commitOf(v: String): String? = squeeze(v.substringBefore(',')).split(' ').getOrNull(4)?.takeIf { COMMIT.matches(it) }
+
     /** A short git commit as the firmware prints it: hex, perhaps `-dirty`. */
     private val COMMIT = Regex("[0-9a-f]{7,12}(-dirty)?")
 

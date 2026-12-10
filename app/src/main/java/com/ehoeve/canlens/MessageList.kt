@@ -419,9 +419,8 @@ private fun LiveSheet(model: AppModel, onClose: () -> Unit) {
 private enum class LivePage { SOURCES, COMMA, DASHKIT }
 
 /**
- * The comma install's steps as they go: each with a spinner, a check or a cross, its detail and time; the upload's bytes,
- * share and rate as the DashKit took them. Keeps the screen on while shown. Hide puts it away while the install goes
- * on (its notification still shows it); Close, once it ended, clears it.
+ * The comma install's steps as they go ([InstallContent]). Keeps the screen on while shown. Hide puts it away while the
+ * install goes on (its notification still shows it); Close, once it ended, clears it. Share log sends everything.
  */
 @Composable
 private fun InstallProgress(model: AppModel) {
@@ -438,43 +437,7 @@ private fun InstallProgress(model: AppModel) {
     AlertDialog(
         onDismissRequest = close,
         title = { Text(when { !snap.finished -> "Installing DashKit firmware"; snap.failed == null -> "DashKit firmware installed"; else -> "Install stopped" }) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (app != null) Hint("${app.project} ${app.version} · built ${app.build}".trim())
-                for (row in snap.rows) {
-                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                            when (row.state) {
-                                InstallSteps.State.ACTIVE -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                InstallSteps.State.DONE -> Icon(Icons.Default.Check, "Done", tint = MaterialTheme.colorScheme.primary)
-                                InstallSteps.State.FAILED -> Icon(Icons.Default.Close, "Failed", tint = MaterialTheme.colorScheme.error)
-                                InstallSteps.State.PENDING -> Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
-                            }
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Row {
-                                Text(row.step.title, Modifier.weight(1f), color = if (row.state == InstallSteps.State.PENDING) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                                if (row.state != InstallSteps.State.PENDING) Text("%.1f s".format(row.elapsedMs(now) / 1000.0), fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall,
-                                color = if (row.state == InstallSteps.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                            // the DashKit's own log while this step ran: the last few lines; Share log has them all
-                            val lines = snap.log(row.step)
-                            if (lines.isNotEmpty()) Text(lines.takeLast(INSTALL_LOG_SHOWN).joinToString("\n"), fontFamily = MONO, style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
-                            if (row.step == InstallSteps.Step.UPLOAD && snap.total > 0 && row.state != InstallSteps.State.PENDING) {
-                                LinearProgressIndicator(progress = { snap.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-                                Text("${snap.sent / 1024} / ${snap.total / 1024} KiB · ${(snap.fraction * 100).toInt()} % · ${(snap.bytesPerSecond / 1024).toInt()} KiB/s",
-                                    fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                }
-                if (snap.failed != null) Text(if (snap.oldFirmwareRuns) "The DashKit still runs its old firmware." else "The DashKit restarted: check which firmware it runs.",
-                    style = MaterialTheme.typography.bodyMedium)
-                else if (!snap.finished) Hint("Goes on with the screen off or the app in the background; its notification shows how far it got.")
-            }
-        },
+        text = { InstallContent(snap, app, now) },
         confirmButton = { TextButton(onClick = close) { Text(if (snap.finished) "Close" else "Hide") } },
         dismissButton = {
             val context = LocalContext.current
@@ -485,11 +448,60 @@ private fun InstallProgress(model: AppModel) {
     )
 }
 
+/**
+ * Each step as a mark (spinner, check, cross), its title, one short line and its time; the DashKit's own lines for a
+ * step stay folded under *Details*, open only on the step that failed. Once it ended, the install in one line.
+ */
+@Composable
+internal fun InstallContent(snap: InstallSteps.Snapshot, app: EspImage.App?, now: Long) {
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!snap.finished && app != null) Hint("${app.project} ${app.version}".trim())
+        for (row in snap.rows) {
+            val failed = row.state == InstallSteps.State.FAILED
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                    when (row.state) {
+                        InstallSteps.State.ACTIVE -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        InstallSteps.State.DONE -> Icon(Icons.Default.Check, "Done", tint = MaterialTheme.colorScheme.primary)
+                        InstallSteps.State.FAILED -> Icon(Icons.Default.Close, "Failed", tint = MaterialTheme.colorScheme.error)
+                        InstallSteps.State.PENDING -> Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Row {
+                        Text(row.step.title, Modifier.weight(1f), color = if (row.state == InstallSteps.State.PENDING) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                        if (row.state != InstallSteps.State.PENDING) Text("%.1f s".format(row.elapsedMs(now) / 1000.0), fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
+                    }
+                    // one line; a failure says all of why
+                    if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall, maxLines = if (failed) Int.MAX_VALUE else 1,
+                        overflow = TextOverflow.Ellipsis, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (row.step == InstallSteps.Step.UPLOAD && row.state == InstallSteps.State.ACTIVE && snap.total > 0) {
+                        LinearProgressIndicator(progress = { snap.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                        Text("${snap.sent / 1024} / ${snap.total / 1024} KiB · ${(snap.fraction * 100).toInt()} %", fontFamily = MONO, style = MaterialTheme.typography.bodySmall)
+                    }
+                    val lines = snap.log(row.step)
+                    if (lines.isNotEmpty()) {
+                        var open by remember(row.step, failed) { mutableStateOf(failed) }
+                        Text(if (open) "Hide details" else "Details (${lines.size})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { open = !open }.padding(top = 2.dp))
+                        if (open) Text(lines.takeLast(INSTALL_LOG_SHOWN).joinToString("\n"), fontFamily = MONO, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+                    }
+                }
+            }
+        }
+        val summary = snap.summary(app?.version.orEmpty())
+        if (summary != null) Text(summary, style = MaterialTheme.typography.bodyMedium)
+        else Hint("Goes on with the screen off or the app in the background; its notification shows how far it got.")
+    }
+}
+
 private const val INSTALL_LOG_SHOWN = 8
 
 /** The install as text: the firmware, each step with its state, time and detail, then the DashKit's log by step. */
 private fun installReport(snap: InstallSteps.Snapshot, app: EspImage.App?): String = buildString {
     if (app != null) appendLine("${app.project} ${app.version}, built ${app.build}".trim())
+    snap.summary(app?.version.orEmpty())?.let { appendLine(it) }
     for (row in snap.rows) {
         val time = if (row.state == InstallSteps.State.PENDING) "" else " (%.1f s)".format(row.elapsedMs(System.currentTimeMillis()) / 1000.0)
         appendLine("${row.state.name.lowercase()}: ${row.step.title}$time${if (row.detail.isNotEmpty()) " - ${row.detail}" else ""}")

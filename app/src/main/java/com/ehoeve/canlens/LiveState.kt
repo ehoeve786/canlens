@@ -242,8 +242,8 @@ class LiveState(
                     CommaFinder.locate(emptyList(), CommaFinder::neighbours, CommaStream.cerealPort("can"))?.hostAddress
                         ?: throw IOException("no comma found on this phone's Wi-Fi or hotspot: type its address")
                 }
-                steps.done(InstallSteps.Step.FIND, if (typed.isNotEmpty()) "At $host" else "Found at $host")
-                steps.start(InstallSteps.Step.ACCEPT, "Asking dashkitd at $host:$COMMA_INSTALL_PORT")
+                steps.done(InstallSteps.Step.FIND, "At $host")
+                steps.start(InstallSteps.Step.ACCEPT, "Asking dashkitd")
                 update()
                 // watching from before the install: dashkitd's line feed goes quiet while it installs, then the restart's lines come
                 watch = DashKitWatch(host)
@@ -251,7 +251,7 @@ class LiveState(
                 val answer = sendToComma(host, image, token, steps, update, facts)
                 when {
                     answer == "O,ok" -> {
-                        steps.done(InstallSteps.Step.CHECK, "Image accepted: it restarts into it")
+                        steps.done(InstallSteps.Step.CHECK, "Verified")
                         verifyInstall(app, watch.status, steps, update, answered = true, facts)
                     }
                     // its port went away after the image with no answer: its build line says whether the install took
@@ -335,12 +335,11 @@ class LiveState(
             // "S" before the image: a refusal comes instead, before anything large is sent
             val first = input.readLine()?.trim() ?: throw IOException("the comma closed the connection (is dashkitd's install port running?)")
             if (first != "S") return@use first
-            steps.done(InstallSteps.Step.ACCEPT, "Token and size accepted")
-            steps.start(InstallSteps.Step.UPLOAD, "Sending ${image.size / 1024} KiB to the comma")
+            steps.done(InstallSteps.Step.ACCEPT, "Accepted")
+            steps.start(InstallSteps.Step.UPLOAD, "Sending ${image.size / 1024} KiB")
             update()
             output.write(image)
             output.flush()
-            steps.detail(InstallSteps.Step.UPLOAD, "The comma checks the sha256, then hands it to the DashKit")
             update()
             var line: String
             do {
@@ -348,12 +347,11 @@ class LiveState(
                 val bytes = InstallSteps.bytesLine(line)
                 when {
                     bytes != null -> {
+                        // the bar and its line show how far; the step's line becomes "Uploaded … in … s" at the end
                         steps.uploaded(bytes.first, bytes.second)
-                        steps.detail(InstallSteps.Step.UPLOAD, "${bytes.first / 1024} of ${bytes.second / 1024} KiB written by the DashKit" +
-                            (facts.target?.let { " into $it" } ?: ""))
                         update()
                     }
-                    line == "W" -> { steps.start(InstallSteps.Step.CHECK, "Checking the image it wrote"); update() }
+                    line == "W" -> { steps.start(InstallSteps.Step.CHECK, "Verifying"); update() }
                     line.startsWith("L ") -> { val text = line.removePrefix("L "); steps.log(text); facts.readUpdate(text, steps); update() }
                 }
             } while (!line.startsWith("O,") && !line.startsWith("R "))
@@ -375,9 +373,9 @@ class LiveState(
 
         fun readUpdate(line: String, steps: InstallSteps) {
             when (val u = FirmwareLog.update(line) ?: return) {
-                is FirmwareLog.Update.Begin -> { target = u.slot; steps.detail(InstallSteps.Step.UPLOAD, "Writing ${u.bytes / 1024} KiB into ${u.slot}") }
-                FirmwareLog.Update.Written -> steps.start(InstallSteps.Step.CHECK, "All written, verifying")
-                is FirmwareLog.Update.Verified -> { next = u.slot; steps.detail(InstallSteps.Step.CHECK, "Verified; it boots ${u.slot} next") }
+                is FirmwareLog.Update.Begin -> target = u.slot
+                FirmwareLog.Update.Written -> steps.start(InstallSteps.Step.CHECK, "Verifying")
+                is FirmwareLog.Update.Verified -> { next = u.slot; steps.detail(InstallSteps.Step.CHECK, "Verified") }
                 is FirmwareLog.Update.Stopped -> steps.detail(steps.current() ?: InstallSteps.Step.CHECK, "Stopped at ${u.got / 1024} KiB: ${u.why}")
                 is FirmwareLog.Update.Restarting -> if (!u.answered) steps.detail(InstallSteps.Step.CHECK, "Restarting; its answer couldn't be sent")
             }
@@ -414,7 +412,7 @@ class LiveState(
      * restarted without a word). Its log lines from here on go under the steps.
      */
     private fun verifyInstall(app: EspImage.App, status: DashKitStatus, steps: InstallSteps, update: () -> Unit, answered: Boolean, facts: InstallFacts) {
-        steps.start(InstallSteps.Step.RESTART, "Waiting for the DashKit to come back")
+        steps.start(InstallSteps.Step.RESTART, "Waiting for it to come back")
         update()
         var seenLog = status.logLines
         fun pump() {
@@ -444,10 +442,8 @@ class LiveState(
             pump()
             if (bootFailed()) return
             if (steps.current() == InstallSteps.Step.RESTART && (facts.boot != null || facts.reset != null || status.builds > builds || status.metricsLines > metrics)) {
-                val b = facts.boot
-                val how = facts.reset?.let { ": ${FirmwareLog.resetName(it)}" } ?: ""
-                steps.done(InstallSteps.Step.RESTART, "Back after ${seconds()} s$how" + (b?.let { ", runs ${it.running} (${it.state})" } ?: ""))
-                steps.start(InstallSteps.Step.BUILD, "Waiting for its build line")
+                steps.done(InstallSteps.Step.RESTART, "Back after ${seconds()} s")
+                steps.start(InstallSteps.Step.BUILD, "Waiting for its build")
                 update()
             }
             val bootBuild = facts.boot?.takeIf { facts.runsTarget() }?.build
@@ -460,13 +456,15 @@ class LiveState(
                         else "It runs $said, not ${app.build}: the install didn't take", oldFirmware = true)
                     return
                 }
-                steps.done(InstallSteps.Step.BUILD, "Runs $said" + (facts.boot?.let { " from ${it.running}" } ?: ""))
-                steps.start(InstallSteps.Step.RUNNING, "Waiting for a metrics line")
+                val commit = EspImage.commitOf(said)
+                steps.commit(commit)
+                steps.done(InstallSteps.Step.BUILD, "Runs the new build" + (commit?.let { " ($it)" } ?: ""))
+                steps.start(InstallSteps.Step.RUNNING, "Waiting for it to report")
                 metricsAtBuild = status.metricsLines
                 update()
             }
             if (metricsAtBuild >= 0 && status.metricsLines > metricsAtBuild) {
-                steps.done(InstallSteps.Step.RUNNING, "Reports its metrics after ${seconds()} s")
+                steps.done(InstallSteps.Step.RUNNING, "Reporting")
                 runningAt = System.nanoTime()
                 break
             }
@@ -484,7 +482,7 @@ class LiveState(
             return
         }
         val withBootLines = facts.boot != null
-        steps.start(InstallSteps.Step.STAYS, if (withBootLines) "Waiting for it to confirm this firmware" else "Watching it for ${STAYS_MS / 1000} s")
+        steps.start(InstallSteps.Step.STAYS, if (withBootLines) "Waiting for it to confirm" else "Watching it for ${STAYS_MS / 1000} s")
         update()
         val buildsRunning = status.builds
         var metricsAtMark = -1L
@@ -493,7 +491,8 @@ class LiveState(
             pump()
             if (bootFailed()) return
             if (facts.confirmed) {
-                steps.done(InstallSteps.Step.STAYS, "It confirmed this firmware: the rollback is cleared")
+                steps.confirmed()
+                steps.done(InstallSteps.Step.STAYS, "Confirmed valid")
                 return
             }
             // the "V" line repeats; another build in it means it restarted into the old one
@@ -504,7 +503,7 @@ class LiveState(
             if (!withBootLines) {
                 if (metricsAtMark < 0 && System.nanoTime() - runningAt >= STAYS_MS * 1_000_000) metricsAtMark = status.metricsLines
                 if (metricsAtMark >= 0 && status.metricsLines > metricsAtMark) {
-                    steps.done(InstallSteps.Step.STAYS, "Metrics still coming ${STAYS_MS / 1000} s on with the new build: it keeps this firmware")
+                    steps.done(InstallSteps.Step.STAYS, "Still up after ${STAYS_MS / 1000} s")
                     return
                 }
             }
