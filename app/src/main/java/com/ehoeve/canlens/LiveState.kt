@@ -107,11 +107,8 @@ class LiveState(
     @Volatile private var recorder: Recorder? = null
     /** Frames in the recording's file so far: a new file starts at 3/4 of what this phone loads at once, so every file opens whole. */
     private var recordedFrames = 0L
-    /**
-     * Changes with every stream start and stop, so a stream that is still shutting down can't write into the next one's data.
-     * A start changes it under the store's lock, with the clear: a log still loading checks it there and stops writing.
-     */
-    @Volatile var generation = 0; private set
+    /** Changes with every stream start and stop, so a stream that is still shutting down can't write into the next one's data. */
+    @Volatile private var generation = 0
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**

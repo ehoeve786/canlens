@@ -53,7 +53,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │   ├── build.gradle.kts
 │   └── src/
 │       ├── main/kotlin/com/ehoeve/canlens/core/
-│       │   ├── FrameStore.kt          # in-order frame buffer (off-heap chunks)
+│       │   ├── FrameStore.kt          # in-order frame buffer (off-heap chunks); `owner` for writers next to a live stream
 │       │   ├── Dbc.kt                 # DBC parse/write, signals, mux, value names
 │       │   ├── LogReader.kt           # rlog, candump, CSV, ASC, compressed
 │       │   ├── Filter.kt              # frame filter language (bus, id, bytes, signals)
@@ -199,7 +199,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
-| (this PR) | A stream started while a log loads (the session restore at start, then a tap on Live or a remote start) no longer shares the store with the load: the load stops writing once `LiveState.generation` moves (checked under the store's lock, where a start clears it) and shows nothing; the session's merges are skipped; `mergeLogs` refuses while live. The live sink keeps a connection open when the store refuses a frame (the 2026-12-10 recording kept one frame per 2 s reconnect). Emulator test in `AppScreensTest`. |
+| (this PR) | A stream started while a log loads (the session restore at start, then a tap on Live or a remote start) no longer shares the store with the load: the load writes only while it owns the store (`FrameStore.owner`, bumped by every `clear`, checked under the store's lock by `ifOwner`; tested in `StoreTest`), so a stream's start ends it, and it shows nothing; the session's merges are skipped; `mergeLogs` refuses while live. The live sink keeps a connection open when the store refuses a frame (the 2026-12-10 recording kept one frame per 2 s reconnect). Emulator test in `AppScreensTest`. |
 | next | `HANDOFF.md`: the first comma install done, devices, analysis tooling (the charging script, not in git), related repos. Docs only. |
 | [#69](https://github.com/ehoeve786/canlens/pull/69) | `HANDOFF.md`: on-device run 1 continued (DashKit USB recording, cellular upload). Docs only. |
 | [#68](https://github.com/ehoeve786/canlens/pull/68) | `HANDOFF.md`: #67 merged, build 445 on the phone, on-device run 1. Docs only. |

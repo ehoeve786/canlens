@@ -268,8 +268,18 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
     /** First time still held (later than 0 once a live stream has dropped chunks). */
     val firstTime: Int get() = chunks.firstOrNull()?.takeIf { it.size > 0 }?.time?.get(0) ?: 0
 
+    /**
+     * Goes up with every [clear]: whoever cleared the store last owns it. A log loading next to a live stream writes through
+     * [ifOwner], so once the stream's start has cleared the store, nothing of the load lands in it.
+     */
+    @Volatile var owner = 0; private set
+
+    /** Runs [write] under the store's lock if nothing cleared the store since [owner] was read; null otherwise. */
+    fun <T> ifOwner(owner: Int, write: () -> T): T? = synchronized(this) { if (owner == this.owner) write() else null }
+
     @Synchronized
     fun clear() {
+        owner++
         held = Held(emptyArray(), emptyArray()); totals = null; byKey.clear(); gaps = emptyMap(); busLast.fill(Int.MIN_VALUE)
         originMicros = Long.MIN_VALUE; lastTime = 0; frameCount = 0; truncated = false; wallOffsetMicros = Long.MAX_VALUE
     }
