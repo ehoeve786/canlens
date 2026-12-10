@@ -221,7 +221,10 @@ class SessionState(private val model: AppModel, private val context: Context, pr
             if (index < merges.size && model.store.frameCount == 0L) model.keepMerges(merges.subList(index, merges.size))
             if (index == merges.size || model.store.frameCount == 0L) settle() else model.mergeLogs(merges[index], true) { merge(index + 1) }
         }
-        model.openLogs(logs, from, json.optInt("skip")) { merge(0) }
+        // a stream that started while the logs loaded keeps the screen, as above
+        model.openLogs(logs, from, json.optInt("skip")) {
+            if (model.live.source == LiveSource.NONE) merge(0) else { preferences.edit { putBoolean(RESTORING, false) }; holding = false }
+        }
     }
 
     /** Puts back what was set up; runs after the session's logs are loaded, when every part has been reset for them. */

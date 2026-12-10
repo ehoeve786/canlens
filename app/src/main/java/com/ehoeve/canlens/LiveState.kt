@@ -107,8 +107,11 @@ class LiveState(
     @Volatile private var recorder: Recorder? = null
     /** Frames in the recording's file so far: a new file starts at 3/4 of what this phone loads at once, so every file opens whole. */
     private var recordedFrames = 0L
-    /** Changes with every stream start and stop, so a stream that is still shutting down can't write into the next one's data. */
-    @Volatile private var generation = 0
+    /**
+     * Changes with every stream start and stop, so a stream that is still shutting down can't write into the next one's data.
+     * A start changes it under the store's lock, with the clear: a log still loading checks it there and stops writing.
+     */
+    @Volatile var generation = 0; private set
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     /**
@@ -563,6 +566,8 @@ class LiveState(
         // the phone's sensor frames, in the stream's clock (the phone's time less the measured offset), wait here until the
         // car's frames pass their time: in order with them and spaced as they were read, though the stream comes in bursts
         val pending = ArrayDeque<Pair<Long, Pair<Int, ByteArray>>>()
+        // the store refused a frame (it is cut off): said once
+        var refused = false
         val sink = FrameSink { time, bus, id, data, offset, length ->
             synchronized(store) {
                 if (mine != generation) return@FrameSink false
@@ -583,7 +588,13 @@ class LiveState(
                     val (at, frame) = pending.removeFirst()
                     store.frame(at, PhoneSensors.PHONE_BUS, frame.first, frame.second, 0, frame.second.size)
                 }
-                store.frame(time, bus, id, data, offset, length)
+                // the recording goes on when the screen's copy refuses a frame: refused, the connection would end, and each new
+                // one would keep a single frame before ending too (a recording of 2 s gaps, 2026-12-10)
+                if (!store.frame(time, bus, id, data, offset, length) && !refused) {
+                    refused = true
+                    scope.launch { report("$name: the screen holds no more frames of this stream; the recording goes on. Start the stream again to see them") }
+                }
+                true
             }
         }
         // started by the first car frame and rested when they stop (the comma off the hotspot, the car asleep): GPS at

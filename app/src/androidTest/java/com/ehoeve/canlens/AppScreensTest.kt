@@ -86,6 +86,33 @@ class AppScreensTest {
         assertTrue(report, report.contains("123"))
     }
 
+    /**
+     * A stream started while a log loads takes the store, and the load stops writing into it. Before, the load went on:
+     * its frames (another clock) cut the store off, and the live stream kept one frame per connection (2026-12-10).
+     */
+    @Test fun streamStartedDuringALoadKeepsTheStore() {
+        val gz = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(gz).bufferedWriter().use { w ->
+            for (i in 0 until 1_500_000) w.append('(').append((1_795_000_000L + i / 1000).toString()).append('.')
+                .append((i % 1000 * 1000).toString().padStart(6, '0')).append(") can0 1").append(Integer.toHexString(i % 16)).append("0#").append("0102030405060708").append('\n')
+        }
+        val uri = TestStore.put(folder, "race-fixture.log.gz", gz.toByteArray())
+        TestStore.waitFor(10_000, "startup idle") { !model.busy }
+        compose.runOnUiThread { model.openLogs(listOf(uri)) }
+        TestStore.waitFor(20_000, "log loading") { model.store.frameCount > 0 }
+        // on the main thread, as a tap or the remote-start receiver would: the load is still running when the stream starts
+        var loading = false
+        compose.runOnUiThread { loading = model.busy; if (loading) model.live.startDashKit() }
+        org.junit.Assume.assumeTrue("the log loaded before the stream could start", loading)
+        TestStore.waitFor(60_000, "load ended") { !model.busy }
+        compose.runOnUiThread {
+            assertTrue(model.logs.isEmpty())
+            assertEquals(0L, model.store.frameCount)
+            assertFalse(model.store.truncated)
+            model.live.stop()
+        }
+    }
+
     /** 20 s of candump on bus 0: 0x123 at 100 Hz (counter, two-second flag, ramp), 0x2A0 at 10 Hz (flag every 3 s). */
     private fun fixture(): String {
         val out = StringBuilder()
