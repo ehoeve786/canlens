@@ -351,7 +351,8 @@ class LiveState(
                         update()
                     }
                     line == "W" -> { steps.start(InstallSteps.Step.CHECK, "Verifying"); update() }
-                    line.startsWith("L ") -> { val text = line.removePrefix("L "); steps.log(text); facts.readUpdate(text, steps); update() }
+                    // the DashKit's log; after its restart, its boot line too (dashkitd relays it before "O,restarted")
+                    line.startsWith("L ") -> { val text = line.removePrefix("L "); steps.log(text); facts.readUpdate(text, steps); facts.readBoot(text); update() }
                 }
             } while (!line.startsWith("O,") && !line.startsWith("R "))
             line
