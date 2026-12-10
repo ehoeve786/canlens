@@ -282,11 +282,13 @@ class Recorder(
     private fun openLog(device: String): Pair<String, Writer> {
         val name = "$device-log-" + firstName.removePrefix("can-log-$source-").removeSuffix(".log.zst") + ".log"
         Uploads.opened(name)
-        val uri = create(name)
+        // not yet in the recorder's list of open files, so a failure here takes the name off the busy set itself
+        val uri = try { create(name) } catch (e: Exception) { Uploads.closed(context, name); throw e }
         return try {
             name to StoredWriter(uri, (context.contentResolver.openOutputStream(uri) ?: throw IOException("Can't write $name")).bufferedWriter(Charsets.UTF_8))
         } catch (e: Exception) {
             runCatching { context.contentResolver.delete(uri, null, null) }
+            Uploads.closed(context, name)
             throw e
         }
     }

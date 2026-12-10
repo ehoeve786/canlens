@@ -190,6 +190,23 @@ class UploadTest {
         assertFalse(RecordingUpload.hasRoom(990))
         assertTrue(RecordingUpload.validRepo("ehoeve786/canlens-logs"))
         assertFalse(RecordingUpload.validRepo("ehoeve786/canlens-logs/../x"))
+        assertFalse("not a repository: changes the API path", RecordingUpload.validRepo("ehoeve786/.."))
+        assertFalse(RecordingUpload.validRepo("ehoeve786/."))
+        assertTrue(RecordingUpload.validRepo("ehoeve786/.dotfiles"))
+    }
+
+    @Test
+    fun namesGitHubWouldRenameAreLeft() {
+        assertFalse("leading dot", RecordingUpload.wanted("Download/CANLens/comma/r/", ".a.log.zst", 5))
+        assertFalse("MediaStore duplicate", RecordingUpload.wanted("Download/CANLens/comma/r/", "a (1).log.zst", 5))
+        assertTrue(RecordingUpload.wanted("Download/CANLens/comma/r/", "a.log.zst", 5))
+    }
+
+    @Test
+    fun repliesAreCapped() {
+        assertEquals(10, readCapped(ByteArray(10).inputStream(), cap = 10).size)
+        val e = runCatching { readCapped(ByteArray(11).inputStream(), cap = 10) }.exceptionOrNull()
+        assertTrue(e is java.io.IOException)
     }
 
     @Test

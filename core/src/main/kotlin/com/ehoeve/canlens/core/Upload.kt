@@ -30,11 +30,13 @@ object RecordingUpload {
     val FOLDERS = listOf("comma", "dashkit", "merged")
     val ENDINGS = listOf(".zst", ".csv", ".log", ".zip")
     /** Names GitHub keeps as they are: anything else it renames, and the check after the upload would never match. */
-    private val SAFE_NAME = Regex("[A-Za-z0-9._-]+")
+    // GitHub also renames a leading or trailing dot, so the name must start and end with a letter or digit
+    private val SAFE_NAME = Regex("[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?")
     private val TAG = Regex("recordings(-\\d{4}-\\d{2}(-[b-z])?)?")
     private val REPO = Regex("[A-Za-z0-9-]+/[A-Za-z0-9._-]+")
 
-    fun validRepo(repo: String) = REPO.matches(repo)
+    /** `owner/name`; `.` and `..` are not repository names and would change the API path. */
+    fun validRepo(repo: String) = REPO.matches(repo) && repo.substringAfter('/').let { it != "." && it != ".." }
 
     /**
      * Whether a file at [relativePath] (MediaStore's `Download/CANLens/comma/<recording>/`, with or without the
@@ -206,12 +208,27 @@ class UrlHttp(private val connect: (URL) -> HttpURLConnection = { it.openConnect
                 c.outputStream.use(body)
             }
             val code = c.responseCode
-            val text = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            val text = (if (code < 400) c.inputStream else c.errorStream)?.use { readCapped(it).toString(Charsets.UTF_8) }.orEmpty()
             return HttpReply(code, text)
         } finally {
             c.disconnect()
             current = null
         }
+    }
+}
+
+/** The largest API reply read; a page of 100 assets is about 100 KB. A bigger one fails the exchange (an IOException: retried later). */
+const val MAX_REPLY_BYTES = 8 shl 20
+
+/** All of [input], or an IOException once it passes [cap] bytes, so a runaway reply can't fill the heap. */
+fun readCapped(input: InputStream, cap: Int = MAX_REPLY_BYTES): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (true) {
+        val n = input.read(buffer)
+        if (n < 0) return out.toByteArray()
+        if (out.size() + n > cap) throw IOException("reply over ${cap shr 20} MiB")
+        out.write(buffer, 0, n)
     }
 }
 
