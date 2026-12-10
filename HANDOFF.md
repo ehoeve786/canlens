@@ -12,7 +12,7 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 
 | PR | Merged (UTC) | Commit | What and why |
 |---|---|---|---|
-| (next) | not yet | — | **Charging tool, 0x27D, upload findings** (owner's decisions via the Dispatcher, 2026-12-09): `tools/charge.py` committed and checked on the 2026-12-06 release (TODO 13); 0x27D is two messages, the vehicle-bus one is the car's and the party-bus one is sent by the comma (TODO 5); four upload-review findings fixed with tests and three declined with reasons (TODO 12). TODO 4 waits on a full taper recording. |
+| (next) | not yet | — | **Charging tool, 0x27D, upload findings** (owner's decisions via the Dispatcher, 2026-12-09): `tools/charge.py` committed and checked on the 2026-12-06 release (TODO 13); 0x27D is two messages, the vehicle-bus one is the car's and the party-bus one is sent by the comma (TODO 5); four upload-review findings fixed with tests and three declined with reasons (TODO 12). TODO 4 mapped from the full sessions of 2026-12-07 and 2026-12-09 (modes 13 → 6 or 1 → 7 → 4; user mode 3 from ≈80 %); dash text for 13, 1, 4 still to note. |
 | (next) | not yet | — | **Docs audit** (owner's request via the Dispatcher, 2026-12-09): merge times for #60 and #69, on-device step 17 passed, stale "not run yet" and "Not in this PR" wording. Docs only. |
 | #69 | 2026-12-09 23:13 Z | `2885494` | **On-device run 1, continued** (owner parked, 2026-12-09 ≈16:02–16:10 local): steps 3, 4 (DashKit USB stream and recording), 10, 11, 13 (cellular upload of 14 files, digests 14/14, phone copies deleted) pass. *Allow uploads over cellular* is now on (owner's call). Docs only. |
 | #67 | 2026-12-09 21:17 Z | `96a29f5` | **Emulator tests in CI** (owner's request via the Dispatcher, 2026-12-09; smaller split in the test: owner's call). New `emulator` job: API 34 `aosp_atd` x86_64, KVM, AVD snapshot cached; runs `app/src/androidTest` (`AppScreensTest`, `RecorderTest`, `UploadQueueTest`). Defaults taken without an answer: *Read the screen* is checked as gone (no chip, no `CAMERA`); "report" is Decode everything › *Share a report*; the job runs on every push like build and lint, and does not gate publish. All 10 tests pass on GitHub (run 48404623318, `f5754d3`; the emulator job takes about 5 min). Fixes on the way: emulator action v2.9.0 had no `aosp_atd` (now v2.38.0); a fresh install opens on the start screen (*Open logs*, *Live stream*), not the Messages chips. |
@@ -184,6 +184,27 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
   - **Vehicle bus (`can1`): 8 bytes, 10 Hz, a car frame.** One constant payload per Supercharger session (`F20A0020B2CCCAAB` at 19:13 and 19:40, `EC0A0020B2CCB2AB` at 19:27), all zeros when not charging (2026-12-09 drive and parked). It is also on the DashKit's own bus 1 in the 16:02 recording, when the DashKit was on the phone and not on the comma, and the DashKit reported "Sent 0", so neither dashkitd nor the DashKit injects it. Likely the charge port's DC limits, set once per session; the "nonsense" decode was a wrong layout, not an injected frame. Layout still unknown.
   - **Party/chassis buses (`can0`, `can2`, DashKit `can3`): 3 bytes, 10 Hz, another message.** Byte 1 is a 4-bit counter and byte 2 = byte 0 + byte 1 + 0x7F. On 2026-12-09 the autopilot side (`can2`, `can3`) carried `00 cc …`, while the comma's panda **sent** `01 cc …` on bus 0 (bus 128 in the recording = sent by the comma: 3,059 frames, 10 Hz). So the comma rewrites or sends it toward the car. Which code on the comma does that (openpilot's Tesla port or the owner's changes) is not checked.
 - **0x29D `CP_evseOutputDcCurrent`** (joshwardell layout) reads about 0.68× pack current. Its scale or field is probably wrong.
+- **Charge taper map (TODO 4, 2026-12-10)** from two full Supercharger sessions in `canlens-logs`, read with `tools/charge.py <log> 60`. Times MST.
+  - `can-log-comma-2026-12-07-195454` … `-205353` (11 files): cold pack, 39 % → 98.6 %, 20:04–20:47.
+  - `can-log-comma-2026-12-09-035811`, `-042632`, `-050258`: warm pack (min 40 °C at plug-in), 32 % → 100 %, 04:04–04:59.
+  - `BMS_chargeCurrentLimitMode` (0x472 35|5):
+
+    | Value | When | What the data shows | Dash |
+    |---|---|---|---|
+    | 0 | not charging | current 0 | — |
+    | 13 | 10–30 s after each plug-in or restart | current ramping up from 0 | not recorded |
+    | 6 | cold pack, from plug-in | regTarget rises with pack temperature (128 → 186 A); ends when minPack reaches ≈35 °C (12-06 19:32: 35.0 °C; 12-07 20:24: 35.4 °C) | "Battery Temperature Low" (12-06) |
+    | 1 | warm pack, from plug-in (12-09) | near-constant 170–194 A while the car could take more (`instCap` 168 kW): probably the charger's limit | not recorded |
+    | 7 | from ≈74 % (12-07: after the cold release at 73 %) to the end | the taper: regTarget falls about linearly with SoC, 190 A at 74 % → 25 A at 99 %, and pack current follows it within 1–2 A | — (see user mode 3) |
+    | 4 | 99.4–100 % (12-09 04:52–04:56, 4.5 min) | current held at 20 A, `instCap` drops from 168 to ≈7 kW; back to 7 at 100 % as current falls to 0 | not recorded |
+
+  - `BMS_userChargeCurrentLimitMode` (0x472 32|3): **2** while mode 6 (cold), **1** with mode 1 (warm, 12-09), **0** from the mode-7 switch, **3** from ≈80 % SoC to the end (12-07 20:28:13 at 80.4 %, 12-09 04:30:19 at 80.5 %, also 12-06 at 80.3 %): the "Battery Almost Full" message (12-06). Back to 0 when unplugged.
+  - The 12-07 session restarted twice (20:35:32 and 20:41:27: mode 7 → 0 → 13 → 7 within 30 s, current dipping), probably the charger's.
+  - Suggested value names for the owner's DBC (not in this repo; names for 13, 1 and 4 are guesses until the dash text is known):
+    ```
+    VAL_ 1138 BMS_chargeCurrentLimitMode 0 "NONE" 1 "BULK_LIMIT" 4 "TOP_OFF" 6 "COLD_PACK" 7 "TAPER" 13 "STARTUP" ;
+    VAL_ 1138 BMS_userChargeCurrentLimitMode 0 "NONE" 1 "WARM_BULK" 2 "BATTERY_TEMPERATURE_LOW" 3 "BATTERY_ALMOST_FULL" ;
+    ```
 - **Layouts from the closed PR #29** (branch `cursor/tesla-layout-corrections-0f22`, commit `341d35d`, 2026-12-02; for a 2023 Model Y RWD with a heat pump). They were to be offered as ticked suggestions in the app; the owner closed the PR, and they are kept here to go into the owner's own DBC instead. Not rechecked since.
   - **Compressor:** the community DBCs have `CMPD_state` on `0x2A8`; on this car it is on **`0x2A7`** (679) with the same layout:
     ```
@@ -222,7 +243,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
    - Done when: the new file's sha256 is in the table, a backup of the old one sits next to it, and one install through the comma passes item 1's check.
 3. **Put dashkitd under version control** (raised 2026-12-07 ≈14:46 Z). Where is an open question (below).
    - Done when: the running file's sha256 matches a committed file, and the repo says how to deploy it.
-4. **Map the charge taper** (raised 2026-12-07 02:41 Z). **Waiting on the owner:** record a full Supercharger session from about 70 % to the end (comma stream; recording on). Then run `tools/charge.py <log> 10` and list each mode change. The only taper data so far is 9 s at 80 % (`194027`: mode 7, user mode 3, 157 A).
+4. **Map the charge taper** (raised 2026-12-07 02:41 Z). **Mapped 2026-12-10** from the full sessions of 2026-12-07 and 2026-12-09 (*Charging-limit findings* › Charge taper map). **Waiting on the owner** for the last part of the done-when: what the dash says during modes 13, 1 and 4 and user mode 1 (next Supercharger visit), and adding the `VAL_` lines to the owner's DBC (not in this repo).
    - Done when: every `userChargeCurrentLimitMode` / `chargeCurrentLimitMode` value seen is listed with what the dash said at that moment, and added as value names to the DBC used.
 5. ~~**Find what sends 0x27D**~~ **Answered 2026-12-10** from existing recordings (*Charging-limit findings* › 0x27D): the vehicle-bus frame is the car's (also on the DashKit's own bus with the DashKit off the comma; the DashKit sent nothing); the party-bus 3-byte frame is a different message that the comma sends on bus 0. Left open: the vehicle-bus layout (goes with TODO 4), and which comma code sends the party-bus one.
 6. **Fix or drop the 0x29D current scale** (found 2026-12-07 02:20 Z).
