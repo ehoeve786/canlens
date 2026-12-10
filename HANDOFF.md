@@ -190,7 +190,9 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 - **0x27D is two different messages** (corrected 2026-12-10; the earlier note "identical on all four buses" was wrong). Survey of the three charging recordings, the 2026-12-09 07:34 drive and the 2026-12-09 16:02 DashKit-on-phone recording:
   - **Vehicle bus (`can1`): 8 bytes, 10 Hz, a car frame.** One constant payload per Supercharger session (`F20A0020B2CCCAAB` at 19:13 and 19:40, `EC0A0020B2CCB2AB` at 19:27), all zeros when not charging (2026-12-09 drive and parked). It is also on the DashKit's own bus 1 in the 16:02 recording, when the DashKit was on the phone and not on the comma, and the DashKit reported "Sent 0", so neither dashkitd nor the DashKit injects it. Likely the charge port's DC limits, set once per session; the "nonsense" decode was a wrong layout, not an injected frame. Layout still unknown.
   - **Party/chassis buses (`can0`, `can2`, DashKit `can3`): 3 bytes, 10 Hz, another message.** Byte 1 is a 4-bit counter and byte 2 = byte 0 + byte 1 + 0x7F. On 2026-12-09 the autopilot side (`can2`, `can3`) carried `00 cc …`, while the comma's panda **sent** `01 cc …` on bus 0 (bus 128 in the recording = sent by the comma: 3,059 frames, 10 Hz). So the comma rewrites or sends it toward the car. Which code on the comma does that (openpilot's Tesla port or the owner's changes) is not checked.
-- **0x29D `CP_evseOutputDcCurrent`** (joshwardell layout) reads about 0.68× pack current. Its scale or field is probably wrong.
+- **0x29D `CP_dcChargeStatus` (checked 2026-12-10, TODO 6):** the car sends 5 bytes; joshwardell's `Model3CAN.dbc` says 4, so CANLens's community check never offers it (it skips a message whose length differs).
+  - `CP_evseOutputDcVoltage` (16|13 ×0.0732422 V) is right: within 0.02 % (p95 0.06 %) of pack voltage (0x132) in `can-log-comma-2026-12-06-192735` and `-2026-12-09-035811`.
+  - `CP_evseOutputDcCurrent` (0|15 ×0.0732467 A) is **unreliable**: no constant scale fits pack current. In 192735 (pack 203–207 A) it reads 127–129 A, ratio 0.62–0.63; in 035811 it stays at 108–111 A while pack current goes from 162 A to 183 A. The best least-squares scale (×0.1189) still misses by 3.7 % (median) and 9.8 % (p95), and the supply would sometimes be below what the pack takes. It may be a value the charger reports for itself, not the current into the car. Don't use it for power or current; use 0x132.
 - **Charge taper map (TODO 4, 2026-12-10)** from two full Supercharger sessions in `canlens-logs`, read with `tools/charge.py <log> 60`. Times MST.
   - `can-log-comma-2026-12-07-195454` … `-205353` (11 files): cold pack, 39 % → 98.6 %, 20:04–20:47.
   - `can-log-comma-2026-12-09-035811`, `-042632`, `-050258`: warm pack (min 40 °C at plug-in), 32 % → 100 %, 04:04–04:59.
@@ -255,7 +257,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 4. **Map the charge taper** (raised 2026-12-07 02:41 Z). **Mapped 2026-12-10** from the full sessions of 2026-12-07 and 2026-12-09 (*Charging-limit findings* › Charge taper map). **Waiting on the owner** for the last part of the done-when: what the dash says during modes 13, 1 and 4 and user mode 1 (next Supercharger visit), and adding the `VAL_` lines to the owner's DBC (not in this repo).
    - Done when: every `userChargeCurrentLimitMode` / `chargeCurrentLimitMode` value seen is listed with what the dash said at that moment, and added as value names to the DBC used.
 5. ~~**Find what sends 0x27D**~~ **Answered 2026-12-10** from existing recordings (*Charging-limit findings* › 0x27D): the vehicle-bus frame is the car's (also on the DashKit's own bus with the DashKit off the comma; the DashKit sent nothing); the party-bus 3-byte frame is a different message that the comma sends on bus 0. Left open: the vehicle-bus layout (goes with TODO 4), and which comma code sends the party-bus one.
-6. **Fix or drop the 0x29D current scale** (found 2026-12-07 02:20 Z).
+6. ~~**Fix or drop the 0x29D current scale**~~ **Done 2026-12-10: unreliable** (found 2026-12-07 02:20 Z). No constant scale fits pack current within 2 % (*Charging-limit findings* › 0x29D); the voltage field is right. The app never offers the joshwardell layout for it (length 4 vs the car's 5). The owner's own DBC, if it has the signal, should carry a comment saying so.
    - Done when: against a recording with a known charger output, `CP_evseOutputDcCurrent` matches pack current within 2 %, or the signal is marked unreliable in the DBC.
 7. ~~**Fix the stale comment in `build.yml`**~~ **Done 2026-12-09** with the emulator tests (stale since #23).
 8. ~~**Keep the phone on the latest build**~~ **Done 2026-12-08 ≈03:2x Z:** `0.1.368` (#49) installed, read through PocketPilot by the coordinating session. Raised 2026-12-07 ≈16:15 Z. Install the newest `canlens.apk` again before testing any later app change.
@@ -270,9 +272,9 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
 
 ### Open questions (waiting on the owner)
 
-- **dashkitd hardening (TODO 2):** deploy it? A stricter "hold the port 15 s" version was already declined once.
+- ~~**dashkitd hardening (TODO 2):** deploy it?~~ **Answered 2026-12-10: harden it** (owner, dialog); deploying still needs the owner's yes on the final file. A stricter "hold the port 15 s" version was declined once (2026-12-07).
 - **Where dashkitd's source should live (TODO 3):** this repo, DashPilot's, or a repo of its own.
-- **Pause *keep decoding* while the app is off screen?** Left out of #39 because it changes behaviour.
+- ~~**Pause *keep decoding* while the app is off screen?**~~ **Answered 2026-12-10: keep as is** (owner, dialog). Decoding keeps running in the background.
 
 ### On-device tests (PocketPilot)
 
