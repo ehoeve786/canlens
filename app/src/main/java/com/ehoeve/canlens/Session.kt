@@ -220,6 +220,8 @@ class SessionState(private val model: AppModel, private val context: Context, pr
         val merges = sizes.map { size -> merged.subList(at, at + size).also { at += size } }
         // with no frames to merge onto (the main log didn't load), the merges stay in the session for the next time
         fun merge(index: Int) {
+            // a stream that took the store (a merge before this one failed for it) keeps the screen
+            if (model.live.source != LiveSource.NONE) { giveUp(); return }
             if (index < merges.size && model.store.frameCount == 0L) model.keepMerges(merges.subList(index, merges.size))
             if (index == merges.size || model.store.frameCount == 0L) settle() else model.mergeLogs(merges[index], true) { merge(index + 1) }
         }

@@ -147,7 +147,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val files = picked - dashKit.toSet()
                 for ((index, file) in files.withIndex()) {
                     if (cancelling || superseded()) { stopped = true; break }
-                    withContext(Dispatchers.Main) { status = "Reading ${file.first} (${index + 1}/${files.size})" }
+                    withContext(Dispatchers.Main) { if (!superseded()) status = "Reading ${file.first} (${index + 1}/${files.size})" }
                     val before = store.frameCount
                     read = 0L
                     try {
@@ -173,7 +173,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // next part it would fill memory every time, and the part after would never come
             if (dashKit.isNotEmpty()) problems += when {
                 from != null -> "DashKit log not added to this part: only the first part has it"
-                stopped -> "DashKit log not added: cancelled"
+                stopped || superseded() -> "DashKit log not added: cancelled"
                 store.truncated -> "DashKit log not added: the comma logs fill memory (open fewer of their segments with it)"
                 else -> withContext(Dispatchers.IO) { runCatching { addDashKit(dashKit, mine) }.getOrElse { "DashKit log: ${it.message}" } }
             }
@@ -251,7 +251,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      * keeps its place, so the merges after it keep their buses.
      */
     fun mergeLogs(uris: List<Uri>, restoring: Boolean = false, then: () -> Unit = {}) {
-        if (uris.isEmpty() || busy || store.frameCount == 0L || live.source != LiveSource.NONE) return
+        if (live.source != LiveSource.NONE) { status = "Stop the live stream to add a log to it"; return }
+        if (uris.isEmpty() || busy || store.frameCount == 0L) return
         keepReadable(uris)
         val mine = store.owner
         busy = true
@@ -289,8 +290,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     (if (matched != null) "Clocks matched on shared frames: the merged log was moved by %+.3f s.".format(matched / 1e6) else "No shared frames to match the clocks on, so the times are as recorded.") +
                     if (store.truncated || cut) "\nMemory limit reached: the end is missing." else ""
             }.onFailure {
-                if (restoring) mergedLogs = mergedLogs + listOf(uris)
-                status = "Merge: ${it.message ?: it.javaClass.simpleName}"
+                // a stream that took the store keeps its own state and status
+                if (store.owner == mine) {
+                    if (restoring) mergedLogs = mergedLogs + listOf(uris)
+                    status = "Merge: ${it.message ?: it.javaClass.simpleName}"
+                }
             }
             busy = false
             revision++
