@@ -42,9 +42,9 @@ const val ALL_BUSES = -1
 
 /**
  * The bus a frame was seen on, as the DBC files know it: openpilot logs what the comma sent with 128 added (192 when the
- * bus refused it), and a merged recording's buses are numbered from [AppModel.MERGED_BUS] up.
+ * bus refused it), and a merged recording's buses are numbered from [FrameStore.MERGED_BUS] up.
  */
-fun sourceBus(bus: Int) = (bus and 63) % AppModel.MERGED_BUS
+fun sourceBus(bus: Int) = (bus and 63) % FrameStore.MERGED_BUS
 
 /** The DBC files in use, and every change to them. [plots] follows when a plotted signal is renamed or deleted. */
 class DbcState(

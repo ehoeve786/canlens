@@ -26,9 +26,10 @@ class Suggestion(val message: FrameStore.Message, val signal: Signal, val eviden
  * multiplexing), then names for the fields that follow an already decoded signal or changed only at a marker.
  */
 object AutoDecode {
-    /** How many of a message's first frames [isCopy] looks for among the first [COPY_SCAN] of a lower bus's. */
+    /** How many of a message's first frames [isCopy] looks for on a lower bus, in the same stretch of time give or take [COPY_SLACK]. */
     const val COPY_FRAMES = 200
-    const val COPY_SCAN = 2 * COPY_FRAMES
+    /** Ticks (0.5 s) a copy may lag or lead what it copies. */
+    const val COPY_SLACK = 5_000
 
     /**
      * What [community] DBCs (name, file) know about the messages in [store] that the user's DBCs ([known]) don't:
@@ -297,18 +298,24 @@ object AutoDecode {
     }
 
     /**
-     * Whether [message] copies the same id on a lower bus of its [group] (the party bus seen on 0 and 2, a comma's echo):
-     * nearly all of its first [COPY_FRAMES] frames are among the first [COPY_SCAN] of one's. Frames are [loaded] by message index.
+     * Whether [message] copies the same id on a lower bus of its [group] in the same recording (the party bus seen on 0
+     * and 2, a comma's echo; a merged log's bus is no copy of the open data's): nearly all of its first [COPY_FRAMES]
+     * frames are among the lower bus's frames of that stretch of time. Frames are [loaded] by message index.
      */
-    fun isCopy(message: FrameStore.Message, group: List<FrameStore.Message>, loaded: Map<Int, FrameStore.Payloads>): Boolean {
-        val mine = loaded.getValue(message.index)
-        return mine.size > 0 && group.any { it.bus < message.bus && copies(mine, loaded.getValue(it.index)) }
-    }
+    fun isCopy(message: FrameStore.Message, group: List<FrameStore.Message>, loaded: Map<Int, FrameStore.Payloads>): Boolean =
+        isCopy(message, loaded.getValue(message.index), group) { loaded.getValue(it.index) }
+
+    private fun isCopy(message: FrameStore.Message, mine: FrameStore.Payloads, group: List<FrameStore.Message>, frames: (FrameStore.Message) -> FrameStore.Payloads) =
+        mine.size > 0 && group.any { below(it, message) && copies(mine, frames(it)) }
+
+    /** Whether [lower] is a lower bus than [message]'s in the same recording ([FrameStore.Message.recording]). */
+    private fun below(lower: FrameStore.Message, message: FrameStore.Message) = lower.bus < message.bus && lower.recording == message.recording
 
     /**
      * Decides [isCopy] into [verdicts] for the messages of [store] it lacks, which the lists hide unless asked: a message
      * once it and its id's messages on lower buses hold [COPY_FRAMES] frames, or at once when [whole] (a log). Sent frames
-     * are never copies. Only the frames compared are read. True when every message has its verdict.
+     * are never copies. Only the frames compared are read: a message's first [COPY_FRAMES], and the lower buses' over the
+     * same time. True when every message has its verdict.
      */
     fun decideCopies(store: FrameStore, verdicts: MutableMap<FrameStore.Message, Boolean>, whole: Boolean): Boolean {
         val messages = store.messages
@@ -317,7 +324,7 @@ object AutoDecode {
         var settled = true
         for (message in messages) {
             if (message in verdicts) continue
-            val lower = if (message.sent || message.data.isEmpty()) emptyList() else byId.getValue(message.id).filter { it.bus < message.bus }
+            val lower = if (message.sent || message.data.isEmpty()) emptyList() else byId.getValue(message.id).filter { below(it, message) }
             when {
                 // a lower bus may still start sending it during a stream
                 lower.isEmpty() -> if (whole || message.sent || message.data.isEmpty() || message.bus == 0) verdicts[message] = false else settled = false
@@ -326,26 +333,51 @@ object AutoDecode {
             }
         }
         if (ready.isEmpty()) return settled
-        val loaded = Analysis.payloads(store, ready.flatMapTo(HashSet()) { (message, lower) -> lower + message }, COPY_SCAN)
-        for ((message, lower) in ready) verdicts[message] = isCopy(message, lower, loaded)
+        val mine = Analysis.payloads(store, ready.map { it.first }, COPY_FRAMES)
+        // each lower bus's message over the time of the frames compared with it, a little before and after
+        val spans = HashMap<FrameStore.Message, IntRange>()
+        for ((message, lower) in ready) {
+            val frames = mine.getValue(message.index)
+            if (frames.size == 0) continue
+            val span = window(frames)
+            for (it in lower) spans.merge(it, span) { a, b -> minOf(a.first, b.first)..maxOf(a.last, b.last) }
+        }
+        val theirs = Analysis.payloads(store, spans.keys, span = spans::get)
+        for ((message, lower) in ready) verdicts[message] = isCopy(message, mine.getValue(message.index), lower) { theirs.getValue(it.index) }
         return settled
     }
 
-    /** True when nearly every one of the first frames of [mine] is also one of the first frames of [other]. */
+    /** The time of [mine]'s first [COPY_FRAMES] frames, widened by [COPY_SLACK] on each side. */
+    private fun window(mine: FrameStore.Payloads): IntRange {
+        val n = minOf(mine.size, COPY_FRAMES)
+        return (mine.times[0].toLong() - COPY_SLACK).coerceAtLeast(Int.MIN_VALUE.toLong()).toInt()..(mine.times[n - 1].toLong() + COPY_SLACK).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    /**
+     * True when nearly every one of the first frames of [mine] is also a frame of [other] over the same stretch of time
+     * ([window]): a bus that wakes later than the one it copies is compared from where it starts.
+     */
     private fun copies(mine: FrameStore.Payloads, other: FrameStore.Payloads): Boolean {
-        if (mine.length != other.length) return false
+        if (mine.length != other.length || mine.size == 0) return false
         // the few frames of [mine] are hashed, with how often each occurs, and [other] is read once against them
         val n = minOf(mine.size, COPY_FRAMES)
         val wanted = HashMap<java.nio.ByteBuffer, Int>(n * 2)
         for (k in 0 until n) wanted.merge(java.nio.ByteBuffer.wrap(mine.data, k * mine.length, mine.length).slice(), 1, Int::plus)
+        val span = window(mine)
+        // the first frame of [other] in that stretch: times are in order
+        var low = 0
+        var high = other.size
+        while (low < high) { val mid = (low + high) ushr 1; if (other.times[mid] < span.first) low = mid + 1 else high = mid }
         var found = 0
         // a buffer's hash and equality are those of the bytes between its position and limit
         val bytes = java.nio.ByteBuffer.wrap(other.data)
         val view = bytes as java.nio.Buffer
-        for (k in 0 until minOf(other.size, COPY_SCAN)) {
+        var k = low
+        while (k < other.size && other.times[k] <= span.last) {
             if (wanted.isEmpty() || found * 10 >= n * 9) break
             view.clear(); view.position(k * other.length); view.limit(k * other.length + other.length)
             found += wanted.remove(bytes) ?: 0
+            k++
         }
         return found * 10 >= n * 9
     }

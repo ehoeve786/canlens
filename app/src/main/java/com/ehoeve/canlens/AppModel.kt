@@ -95,14 +95,20 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             var loaded = false
             var messages: Array<FrameStore.Message>? = null
             var settled = false
-            snapshotFlow { revision to busy }.collect { (_, loading) ->
+            var source = live.source
+            snapshotFlow { Triple(revision, busy, live.source) }.collect { (_, loading, streaming) ->
                 if (loading) { loaded = true; return@collect }
-                // other data (a log opened or merged, a stream started): decided again
-                if (loaded || owner != store.owner) { verdicts.clear(); owner = store.owner; loaded = false; settled = false }
                 val now = store.messages
+                // other data (a log opened or merged, a stream started): decided again. A load or merge that came and went
+                // within [COPIES_EVERY_MS] is seen by its messages: a merge makes them all anew.
+                if (loaded || owner != store.owner || (now !== messages && verdicts.keys.any { now.getOrNull(it.index) !== it })) {
+                    verdicts.clear(); owner = store.owner; loaded = false; settled = false
+                }
+                // a stream that stopped leaves a log: what waited for frames is decided now
+                if (streaming != source) { source = streaming; settled = false }
                 if (settled && now === messages) return@collect
                 messages = now
-                val whole = live.source == LiveSource.NONE
+                val whole = streaming == LiveSource.NONE
                 copies = withContext(Dispatchers.Default) {
                     settled = AutoDecode.decideCopies(store, verdicts, whole)
                     verdicts.filterValues { it }.keys
@@ -283,7 +289,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Adds the frames of [uris] to the open data, in time order with it. Their clock is matched to the open data's by
-     * the frames both recorded; their buses are numbered from [MERGED_BUS] up (then 2 × [MERGED_BUS], ...) so the
+     * the frames both recorded; their buses are numbered from [FrameStore.MERGED_BUS] up (then 2 × [FrameStore.MERGED_BUS], ...) so the
      * recordings stay apart, and are decoded like the bus they came from. A session's merge ([restoring]) that fails
      * keeps its place, so the merges after it keep their buses.
      */
@@ -294,7 +300,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val mine = store.owner
         busy = true
         status = "Reading the log to merge"
-        val busOffset = MERGED_BUS * (mergedLogs.size + 1)
+        val busOffset = FrameStore.MERGED_BUS * (mergedLogs.size + 1)
         viewModelScope.launch {
             var cut = false
             val result = withContext(Dispatchers.IO) {
@@ -341,9 +347,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     // ---- export
 
-    /** Writes the frames the Frames tab lists (all of them, or those its filter lets through), optionally only between marks A and B. */
+    /**
+     * Writes the frames the Frames tab lists (all of them, or those its filter lets through, less the copies it hides),
+     * optionally only between marks A and B.
+     */
     fun exportFrames(uri: Uri, csv: Boolean, window: Boolean) {
-        val filter = runCatching { Filter.compile(trace.filter, store.messages) { dbc.decoder(it.bus, it.id) } }.getOrNull()
+        val typed = runCatching { Filter.compile(trace.filter, store.messages) { dbc.decoder(it.bus, it.id) } }.getOrNull()
+        val filter = Filter.hiding(typed, hiddenCopies, NOT_A_COPY)
         val (from, to) = markWindow(window)
         // a candump log compressed and with the markers, as a recording is: what Open reads back
         export(uri, zstd = !csv) { out -> "${Export.frames(store, store.RowScan(filter).update(), from, to, csv, out, trace.markers.map { it.time to it.note })} frames saved" }
@@ -1152,8 +1162,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val REMOTE_ENABLED = "remoteEnabled"
         const val REMOTE_TOKEN = "remoteToken"
-        /** A merged recording's buses are numbered from here: bus 1 of the first merged log is bus 11. */
-        const val MERGED_BUS = 10
+        /** The Frames tab's term, and the saved frames', for leaving out [hiddenCopies]. */
+        const val NOT_A_COPY = "not a copy"
         private val PLOT_ITEM = Regex("""\b(\d{1,3}):(?:0x)?([0-9A-Fa-f]{1,8}):([A-Za-z_]\w*)""")
         private val MARK_ITEM = Regex("""@(\d+(?:\.\d+)?)(?:=([^\s,;]+))?""")
         /** Events asked about in one request, and fields shown of each: the model's answer has to fit. */

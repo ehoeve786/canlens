@@ -366,7 +366,7 @@ class SignalState(
         if (autoResults.any { it.message === s.message && it !in parts && it.signal.name == name }) name += parts.minOf { it.signal.start }
         val signal = if (parts.size == 1) s.signal.renamed(name).also { it.valueNames = values } else {
             val low = parts.minOf { it.signal.start }
-            Signal(name, low, parts.maxOf { it.signal.start + it.signal.size } - low, true, false, 1.0, 0.0, "", s.signal.muxValue, false)
+            Signal(name, low, parts.maxOf { it.signal.start + it.signal.size } - low, true, false, 1.0, 0.0, "", s.signal.muxValue, false).also { it.valueNames = values }
         }
         val merged = parts.filter { it !== s }.toSet()
         val reasons = Fill.caveats(store.payloads(s.message), signal, selectorFor(s.message), store.firstTime, store.lastTime)

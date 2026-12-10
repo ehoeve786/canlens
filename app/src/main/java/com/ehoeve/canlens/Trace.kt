@@ -104,7 +104,7 @@ fun TraceScreen(model: AppModel, selected: FrameStore.Message?, onSelect: (Frame
     if (compiled.isSuccess) lastGood[0] = compiled.getOrNull()
     // copies of a lower bus's messages stay out unless asked for: a term of the filter
     val hidden = model.hiddenCopies
-    val filter = remember(lastGood[0], hidden) { Filter.hiding(lastGood[0], hidden, "not a copy") }
+    val filter = remember(lastGood[0], hidden) { Filter.hiding(lastGood[0], hidden, AppModel.NOT_A_COPY) }
 
     val cursor = trace.cursorNow
     val following = trace.following

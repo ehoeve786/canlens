@@ -292,4 +292,59 @@ class AutoDecodeTest {
         for (m in store.messages) assertEquals(m !in copies, hiding.test(m, 0, m.data, 0, m.data.size, 0))
         assertNull(Filter.hiding(null, emptySet(), "copies hidden"))
     }
+
+    @Test fun aBusThatWakesLaterIsComparedOverTheSameTime() {
+        // bus 2 starts 10 s after bus 0 (1,000 frames in) and copies it from there: not among bus 0's first frames
+        val store = FrameStore()
+        for (i in 0 until 2_000) {
+            val frame = byteArrayOf(i.toByte(), (i shr 8).toByte())
+            store.frame(i * 10_000L, 0, 0x100, frame, 0, 2)
+            if (i >= 1_000) store.frame(i * 10_000L + 300, 2, 0x100, frame, 0, 2)
+        }
+        for (whole in listOf(false, true)) {
+            val verdicts = HashMap<FrameStore.Message, Boolean>()
+            assertTrue(AutoDecode.decideCopies(store, verdicts, whole))
+            assertEquals("whole=$whole", listOf(2), verdicts.filterValues { it }.keys.map { it.bus })
+        }
+        // Decode's way, with every frame loaded
+        val group = store.messages.toList()
+        val loaded = Analysis.payloads(store, group)
+        assertEquals(listOf(false, true), group.sortedBy { it.bus }.map { AutoDecode.isCopy(it, group, loaded) })
+        // the same frames at another time are no copy
+        val shifted = FrameStore()
+        for (i in 0 until 400) {
+            val frame = byteArrayOf(i.toByte(), (i shr 8).toByte())
+            shifted.frame(i * 10_000L, 0, 0x100, frame, 0, 2)
+            shifted.frame(i * 10_000L + 100_000_000L, 2, 0x100, frame, 0, 2)
+        }
+        assertEquals(emptySet<FrameStore.Message>(), HashMap<FrameStore.Message, Boolean>().also { AutoDecode.decideCopies(shifted, it, whole = true) }.filterValues { it }.keys)
+    }
+
+    @Test fun aMergedRecordingIsNoCopyOfTheOpenOne() {
+        // the open data's bus 0 and a merged log's bus 0 (10) saw the same frames; the merged log's bus 2 (12) copies its bus 0
+        val store = FrameStore()
+        for (i in 0 until 400) {
+            val frame = byteArrayOf(i.toByte(), (i * 7).toByte())
+            store.frame(i * 10_000L, 0, 0x100, frame, 0, 2)
+            store.frame(i * 10_000L + 1, FrameStore.MERGED_BUS, 0x100, frame, 0, 2)
+            store.frame(i * 10_000L + 2, FrameStore.MERGED_BUS + 2, 0x100, frame, 0, 2)
+        }
+        val verdicts = HashMap<FrameStore.Message, Boolean>().also { AutoDecode.decideCopies(store, it, whole = true) }
+        assertEquals(listOf(FrameStore.MERGED_BUS + 2), verdicts.filterValues { it }.keys.map { it.bus })
+        val group = store.messages.toList()
+        val loaded = Analysis.payloads(store, group)
+        assertEquals(listOf(false, false, true), group.sortedBy { it.bus }.map { AutoDecode.isCopy(it, group, loaded) })
+        assertEquals(listOf(0, 1, 1), group.sortedBy { it.bus }.map { it.recording })
+        // a sent frame belongs with the recording of the bus it went out on
+        assertEquals(1, FrameStore.Message(FrameStore.SENT_BUS + FrameStore.MERGED_BUS + 1, 1, 0, 0).recording)
+    }
+
+    @Test fun payloadsCanBeReadOverASpan() {
+        val store = FrameStore()
+        for (i in 0 until 100) store.frame(i * 1_000L, 0, 0x100, byteArrayOf(i.toByte()), 0, 1)
+        val m = store.messages[0]
+        val p = Analysis.payloads(store, listOf(m), span = { 200..400 }).getValue(m.index)
+        assertEquals((20..40).toList(), (0 until p.size).map { p.data[it].toInt() })
+        assertEquals((20..40).map { it * 10 }, (0 until p.size).map { p.times[it] })
+    }
 }
