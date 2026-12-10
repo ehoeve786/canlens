@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,6 +28,9 @@ class AppScreensTest {
     private val folder = "emutest-fixtures"
 
     private val model: AppModel get() = (compose.activity.application as CanLensApp).model
+
+    /** The model is the process's ([CanLensApp]), shared with the tests before: each test starts with no stream and no log. */
+    @Before fun fresh() { compose.runOnUiThread { model.live.stop(); model.closeLogs() } }
 
     @After fun cleanUp() { TestStore.delete(folder) }
 

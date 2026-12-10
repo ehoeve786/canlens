@@ -23,7 +23,6 @@ import org.junit.runner.RunWith
 class RemoteControlReceiverTest {
     private val context = TestStore.context
     private lateinit var scenario: ActivityScenario<MainActivity>
-    private var folder: String? = null
 
     @Before fun setUp() {
         Uploads.preferences(context).edit { putBoolean(AppModel.REMOTE_ENABLED, true); putString(AppModel.REMOTE_TOKEN, TOKEN) }
@@ -33,7 +32,6 @@ class RemoteControlReceiverTest {
 
     @After fun tearDown() {
         send(RemoteControl.ACTION_STOP)
-        folder?.let(TestStore::delete)
         scenario.close()
         Uploads.preferences(context).edit { remove(AppModel.REMOTE_ENABLED); remove(AppModel.REMOTE_TOKEN) }
     }
@@ -71,13 +69,12 @@ class RemoteControlReceiverTest {
         val status = send(RemoteControl.ACTION_STATUS).second
         assertEquals("comma", status.getString("source"))
 
-        // a second start: recording turned on (no frames came yet), then nothing more to do
-        assertEquals(200, send(RemoteControl.ACTION_START).first)
-        val recording = send(RemoteControl.ACTION_STATUS).second
-        assertTrue(recording.toString(), !recording.isNull("recording"))
-        folder = recording.getString("recording").substringBeforeLast('/')
-        assertEquals("already recording", send(RemoteControl.ACTION_START).second.getString("result"))
-        assertEquals("another source while one runs", 409, send(RemoteControl.ACTION_START, extras = mapOf(RemoteControl.EXTRA_SOURCE to "dashkit")).first)
+        // a second start before any frame: the recording waits for the first frame, so no empty file is made now
+        val again = send(RemoteControl.ACTION_START)
+        assertEquals(200, again.first)
+        assertEquals("already recording", again.second.getString("result"))
+        assertTrue(send(RemoteControl.ACTION_STATUS).second.isNull("recording"))
+        assertEquals("another source while one runs (or no DashKit here)", 409, send(RemoteControl.ACTION_START, extras = mapOf(RemoteControl.EXTRA_SOURCE to "dashkit")).first)
 
         assertEquals("stopping", send(RemoteControl.ACTION_STOP).second.getString("result"))
         assertTrue(send(RemoteControl.ACTION_STATUS).second.isNull("source"))

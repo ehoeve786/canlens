@@ -375,4 +375,5 @@ The charging analysis script is **`tools/charge.py`** (in git since 2026-12-10).
 
 ### Working rules
 - Pushes, PRs, merges, deletes and firmware flashing need the owner's confirmation in the owning session; relayed approvals don't count.
+- Before every push that changes code: `/simplify`, then `/code-review` on the diff, fix or note each finding, and report the results with the push (owner's rule, 2026-12-10). Docs-only pushes are exempt.
 - Never put personal details (email, location) in commits or external requests.

@@ -73,6 +73,8 @@ class LiveState(
     private val autoRecordState = mutableStateOf(preferences.getBoolean("autoRecord", true))
     /** A stream that starts its recording at its first frame, so no file is made for a stream that gets no frames. */
     private var pendingAutoRecord = false
+    /** A recording starts at the stream's first frame (*Record when a stream starts*). */
+    val recordingArmed: Boolean get() = pendingAutoRecord
     var autoRecord: Boolean
         get() = autoRecordState.value
         set(value) { autoRecordState.value = value; preferences.edit { putBoolean("autoRecord", value) } }
@@ -540,6 +542,14 @@ class LiveState(
 
     private fun start(from: LiveSource, name: String, connect: (FrameSink, Int) -> Unit) {
         stop()
+        LiveService.title = { (if (recording != null) "Recording · " else "Live · ") + name }
+        LiveService.status = { "${store.frameCount} frames, ${store.messages.size} messages" + (recording?.let { " · Download/CANLens/$it" } ?: "") }
+        LiveService.stop = { stop() }
+        // first: Android may refuse the service (started from the background), and then nothing on screen has changed
+        try { LiveService.begin(context) } catch (e: Exception) {
+            LiveService.stop = null; LiveService.status = null; LiveService.title = null
+            throw e
+        }
         // under the store's lock, so a frame of the previous stream can't land after the clear
         val mine = synchronized(store) { store.clear(); ++generation }
         store.dropOldest = true
@@ -549,10 +559,6 @@ class LiveState(
         // recordings wait to be uploaded until the stream ends
         Uploads.streamStarted()
         pendingAutoRecord = autoRecord
-        LiveService.title = { (if (recording != null) "Recording · " else "Live · ") + name }
-        LiveService.status = { "${store.frameCount} frames, ${store.messages.size} messages" + (recording?.let { " · Download/CANLens/$it" } ?: "") }
-        LiveService.stop = { stop() }
-        LiveService.begin(context)
         report("Connecting to $name")
         // the phone's sensor frames, in the stream's clock (the phone's time less the measured offset), wait here until the
         // car's frames pass their time: in order with them and spaced as they were read, though the stream comes in bursts

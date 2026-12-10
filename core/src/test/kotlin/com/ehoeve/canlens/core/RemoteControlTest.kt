@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RemoteControlTest {
-    private val idle = RemoteControl.State(null, null, 0, false)
+    private val idle = RemoteControl.State.IDLE
     private val recordingComma = RemoteControl.State("comma", "comma/can-log-comma-1/can-log-comma-1.log.zst", 1200, true)
     private val streamingNoFile = RemoteControl.State("comma", null, 10, true)
 
@@ -33,6 +33,8 @@ class RemoteControlTest {
         assertEquals("dashkit", decide(RemoteControl.ACTION_START, source = " DashKit ").source)
         assertEquals("already recording: no-op", Command.NONE, decide(RemoteControl.ACTION_START, recordingComma).command)
         assertEquals("streaming without a file: recording turned on", Command.RECORD, decide(RemoteControl.ACTION_START, streamingNoFile).command)
+        assertEquals("waiting for the first frame to record: no empty file now", Command.NONE,
+            decide(RemoteControl.ACTION_START, streamingNoFile.copy(frames = 0, armed = true)).command)
         assertEquals("another source runs", 409, decide(RemoteControl.ACTION_START, recordingComma, source = "dashkit").code)
         assertEquals(400, decide(RemoteControl.ACTION_START, source = "usb").code)
     }

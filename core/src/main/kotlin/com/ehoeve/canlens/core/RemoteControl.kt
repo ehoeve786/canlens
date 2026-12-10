@@ -1,7 +1,5 @@
 package com.ehoeve.canlens.core
 
-import java.security.MessageDigest
-
 /**
  * Starting and stopping a live recording from another app (PocketPilot rules: the owner walks up to the car, walks away).
  * The app's exported receiver passes each broadcast here and does what [decide] says. Only with *Remote start* on in
@@ -19,8 +17,13 @@ object RemoteControl {
     const val EXTRA_ADDRESS = "address"
     val SOURCES = setOf("comma", "dashkit")
 
-    /** The live stream as the app has it: [source] null when none runs; [recording] the file being written, if any yet. */
-    data class State(val source: String?, val recording: String?, val frames: Long, val flowing: Boolean)
+    /**
+     * The live stream as the app has it: [source] null when none runs; [recording] the file being written, if any yet;
+     * [armed] when a recording will start at the stream's first frame (no file before that).
+     */
+    data class State(val source: String?, val recording: String?, val frames: Long, val flowing: Boolean, val armed: Boolean = false) {
+        companion object { val IDLE = State(null, null, 0, false) }
+    }
 
     enum class Command { NONE, START, STOP, RECORD }
 
@@ -29,7 +32,7 @@ object RemoteControl {
 
     fun decide(action: String?, given: String?, token: String, enabled: Boolean, source: String?, state: State): Decision {
         if (!enabled) return refuse(403, "remote start is off: turn it on in CANLens › Settings › Remote start")
-        if (token.isEmpty() || given.isNullOrEmpty() || !MessageDigest.isEqual(given.toByteArray(), token.toByteArray()))
+        if (token.isEmpty() || given.isNullOrEmpty() || !ApiAccess.same(given, token))
             return refuse(403, "wrong or missing token")
         return when (action) {
             ACTION_STATUS -> Decision(Command.NONE, 200, answer("status", state))
@@ -42,7 +45,7 @@ object RemoteControl {
                     wanted !in SOURCES -> refuse(400, "source must be comma or dashkit, not \"$source\"")
                     state.source == null -> Decision(Command.START, 200, answer("starting", state), wanted)
                     state.source != wanted -> refuse(409, "a ${state.source} stream is running: stop it first")
-                    state.recording == null -> Decision(Command.RECORD, 200, answer("recording", state))
+                    state.recording == null && !state.armed -> Decision(Command.RECORD, 200, answer("recording", state))
                     else -> Decision(Command.NONE, 200, answer("already recording", state))
                 }
             }
@@ -59,5 +62,8 @@ object RemoteControl {
         "flowing" to state.flowing.toString(),
     )
 
-    private fun refuse(code: Int, why: String) = Decision(Command.NONE, code, Json.obj("error" to Json.str(why)))
+    /** `{"error": why}`, escaped. */
+    fun error(why: String): String = Json.obj("error" to Json.str(why))
+
+    private fun refuse(code: Int, why: String) = Decision(Command.NONE, code, error(why))
 }

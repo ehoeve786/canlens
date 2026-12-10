@@ -43,11 +43,15 @@ class LiveService : Service() {
         val gps = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         // Started from the background (a remote start), Android 14+ refuses the location type: the stream goes on
         // without it, and the phone's GPS stays quiet until the app is opened
+        val device = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         try {
-            startForeground(ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or (if (gps) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0))
-        } catch (e: SecurityException) {
-            if (!gps) throw e
-            startForeground(ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            try { startForeground(ID, notification(), if (gps) device or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else device) }
+            catch (e: SecurityException) { if (gps) startForeground(ID, notification(), device) else throw e }
+        } catch (e: Exception) {
+            // refused after all (Android's background rules): the stream ends instead of the app crashing
+            stop?.invoke()
+            stopSelf()
+            return START_NOT_STICKY
         }
         // not counted: each acquire only moves its end on, one release ends it
         if (wakeLock == null) wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "canlens:live").apply { setReferenceCounted(false) }

@@ -1,5 +1,7 @@
 package com.ehoeve.canlens
 
+import com.ehoeve.canlens.core.RemoteControl
+import com.ehoeve.canlens.core.ApiAccess
 import com.ehoeve.canlens.core.DbcMessage
 import androidx.core.content.edit
 import com.ehoeve.canlens.core.Suggestion
@@ -572,15 +574,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun newRemoteToken() {
-        remoteToken = com.ehoeve.canlens.core.ApiAccess.newToken()
+        remoteToken = ApiAccess.newToken()
         preferences.edit { putString(REMOTE_TOKEN, remoteToken) }
     }
 
-    /** The live stream as [com.ehoeve.canlens.core.RemoteControl] sees it. */
-    fun remoteState() = com.ehoeve.canlens.core.RemoteControl.State(
-        when (live.source) { LiveSource.COMMA -> "comma"; LiveSource.DASHKIT -> "dashkit"; LiveSource.NONE -> null },
-        live.recording, store.frameCount, live.flowing,
-    )
+    /** The live stream as [RemoteControl] sees it; a source's name is its [LiveSource] name in lower case. */
+    fun remoteState(): RemoteControl.State {
+        val streaming = live.source != LiveSource.NONE
+        // frames of a stream only: an open log's are not a recording's
+        return RemoteControl.State(live.source.takeIf { streaming }?.name?.lowercase(), live.recording,
+            if (streaming) store.frameCount else 0, live.flowing, live.recordingArmed)
+    }
 
     // ---- the local API, for an assistant in Termux ([LocalApi])
 
@@ -1064,11 +1068,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun clearCompare() { other = null; mine = null; otherName = "" }
 
+    // Never called now that the model lives as long as the process ([CanLensApp]); kept for a model made in a test.
     override fun onCleared() { tx.close(); guided.close(); live.stop(); api.stop(); session.close() }
 
     init {
-        // a model made by a remote start doesn't reopen the last session: loading it would stop the stream just asked for
-        if ((application as? CanLensApp)?.remoteStart == true) session.skipRestore() else session.restore()
+        session.restore()
         // recordings left from before (a crash, no network when the last one ended)
         Uploads.schedule(context)
         // last: a request may come in at once, and reads everything above

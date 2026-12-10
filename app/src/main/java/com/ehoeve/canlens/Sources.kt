@@ -513,6 +513,14 @@ class DashKitUsb(private val context: Context) : TxLink, Closeable {
     override fun close() { closed = true }
 
     companion object {
+        /** Why a DashKit stream can't start with no screen to ask for USB access, or null when it can. */
+        fun notReady(context: Context): String? {
+            val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+            val device = manager.deviceList.values.firstOrNull { it.vendorId == ESPRESSIF && it.productId == USB_SERIAL_JTAG }
+                ?: return "no DashKit on this phone's USB-C port"
+            return if (manager.hasPermission(device)) null else "no USB access to the DashKit yet: open CANLens once with it plugged in"
+        }
+
         const val ESPRESSIF = 0x303A
         const val USB_SERIAL_JTAG = 0x1001
         /** The RTS bit of CDC's control line state: the ESP32-S3's reset line. */

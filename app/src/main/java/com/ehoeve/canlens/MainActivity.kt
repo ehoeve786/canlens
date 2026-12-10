@@ -24,6 +24,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Leaving the app is when the session is written down (off the main thread): it comes back as it was. */
+    /** The model outlives the screen ([CanLensApp]): a spoken guided test does not, nothing could stop it. A stream and the local API go on. */
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) model.guided.close()
+    }
+
     override fun onStop() {
         super.onStop()
         model.session.save()
