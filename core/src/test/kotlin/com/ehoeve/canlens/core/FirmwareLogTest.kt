@@ -53,5 +53,7 @@ class FirmwareLogTest {
         val lost = FirmwareLog.boot("I (390) main: boot: reset=1 (power on) prev_uptime=lost running=ota_0 state=valid boot=ota_0 last_invalid=ota_1 V=Dec  3 2026 22:46:48 28dca85, 9 ms ago")!!
         assertEquals("ota_1", lost.lastInvalid)
         assertEquals("Dec  3 2026 22:46:48 28dca85", lost.build)
+        assertEquals("a field the firmware adds later changes nothing", "ota_1",
+            FirmwareLog.boot("main: boot: reset=3 (software) heap=91234 running=ota_1 state=pending boot=ota_1 last_invalid=none V=Dec 10 2026 03:46:55 03b507c")?.running)
     }
 }

@@ -31,8 +31,10 @@ object FirmwareLog {
     private val BEGIN = Regex("""fw_update: begin: (\d+) bytes into (\S+)""")
     private val VERIFIED = Regex("""fw_update: verified, next boot: (\S+)""")
     private val STOPPED = Regex("""fw_update: stopped at (\d+) of \d+ bytes: (.*)""")
-    // since 2026-12-09 the firmware adds "(<reset name>) prev_uptime=<n>s|lost" after the reset, and ", <n> ms ago" after V
-    private val BOOT = Regex("""boot: reset=(\d+)(?: \([^)]*\))?(?: prev_uptime=\S+)? running=(\S+) state=(\S+) boot=(\S+) last_invalid=(\S+) V=([^,]*)""")
+    // fields before V are read by name, so one the firmware adds (reset name, prev_uptime=…) changes nothing; V is the
+    // free-text tail, cut at its comma (", <n> ms ago" since 2026-12-09)
+    private val BOOT = Regex("""boot: (.*?) V=([^,]*)""")
+    private val FIELD = Regex("""(\w+)=(\S+)""")
     private val RESET = Regex("""reset reason=(\d+)""")
     private val CRASH_RESETS = setOf(4, 5, 6, 7, 9)
 
@@ -45,9 +47,11 @@ object FirmwareLog {
         return null
     }
 
-    fun boot(line: String): Boot? = BOOT.find(line)?.let { m ->
-        val g = m.groupValues
-        Boot(g[1].toInt(), g[2], g[3], g[4], g[5].takeUnless { it == "none" }, g[6].trim())
+    fun boot(line: String): Boot? {
+        val m = BOOT.find(line) ?: return null
+        val f = FIELD.findAll(m.groupValues[1]).associate { it.groupValues[1] to it.groupValues[2] }
+        return Boot(f["reset"]?.toIntOrNull() ?: return null, f["running"] ?: return null, f["state"] ?: return null,
+            f["boot"] ?: return null, f["last_invalid"]?.takeUnless { it == "none" }, m.groupValues[2].trim())
     }
 
     /** The reset reason of a "firmware starting" line, or null. */

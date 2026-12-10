@@ -43,12 +43,11 @@ object EspImage {
      * and time decide. The date comes from __DATE__, which pads a one-digit day with a space: spaces are squeezed.
      */
     fun sameBuild(v: String, app: App): Boolean =
-        squeeze(v.substringBefore(',')).split(' ').take(BUILD_WORDS).joinToString(" ") == app.build
+        squeeze(v.substringBefore(',')).let { it == app.build || it.startsWith(app.build + " ") }
 
-    /** `Dec 10 2026 03:46:55`: month, day, year, time. */
-    private const val BUILD_WORDS = 4
+    private val SPACES = Regex("\\s+")
 
-    private fun squeeze(text: String) = text.trim().replace(Regex("\\s+"), " ")
+    private fun squeeze(text: String) = text.trim().replace(SPACES, " ")
 
     private fun int(b: ByteArray, at: Int) =
         (b[at].toInt() and 0xFF) or (b[at + 1].toInt() and 0xFF shl 8) or (b[at + 2].toInt() and 0xFF shl 16) or (b[at + 3].toInt() shl 24)
