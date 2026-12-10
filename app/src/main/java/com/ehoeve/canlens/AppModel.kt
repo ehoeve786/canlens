@@ -34,6 +34,8 @@ import com.ehoeve.canlens.core.FrameStore
 import com.ehoeve.canlens.core.LogReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -74,6 +76,47 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** A spoken test in the car; it records, so its markers land in the log as well. */
     val guided = GuidedTest(application, viewModelScope) { note -> addMarker(beginMarker(), note, remember = false) }
     val tx = TxState(application, store, viewModelScope, live, dbc)
+
+    /**
+     * Messages that copy the same id on a lower bus ([AutoDecode.decideCopies]): the Messages and Frames lists leave
+     * them out unless [showCopies]. Each is decided once, off the main thread, at most every [COPIES_EVERY_MS], and not
+     * while logs load; the verdicts go when other data is opened.
+     */
+    var copies by mutableStateOf<Set<FrameStore.Message>>(emptySet()); private set
+    var showCopies by mutableStateOf(false)
+    /** [copies] as the lists hide them: none while [showCopies]. */
+    val hiddenCopies: Set<FrameStore.Message> get() = if (showCopies) emptySet() else copies
+
+    init {
+        viewModelScope.launch {
+            // only this coroutine touches them; the work runs while it waits
+            val verdicts = HashMap<FrameStore.Message, Boolean>()
+            var owner = store.owner
+            var loaded = false
+            var messages: Array<FrameStore.Message>? = null
+            var settled = false
+            var source = live.source
+            snapshotFlow { Triple(revision, busy, live.source) }.collect { (_, loading, streaming) ->
+                if (loading) { loaded = true; return@collect }
+                val now = store.messages
+                // other data (a log opened or merged, a stream started): decided again. A load or merge that came and went
+                // within [COPIES_EVERY_MS] is seen by its messages: a merge makes them all anew.
+                if (loaded || owner != store.owner || (now !== messages && verdicts.keys.any { now.getOrNull(it.index) !== it })) {
+                    verdicts.clear(); owner = store.owner; loaded = false; settled = false
+                }
+                // a stream that stopped leaves a log: what waited for frames is decided now
+                if (streaming != source) { source = streaming; settled = false }
+                if (settled && now === messages) return@collect
+                messages = now
+                val whole = streaming == LiveSource.NONE
+                copies = withContext(Dispatchers.Default) {
+                    settled = AutoDecode.decideCopies(store, verdicts, whole)
+                    verdicts.filterValues { it }.keys
+                }
+                delay(COPIES_EVERY_MS)
+            }
+        }
+    }
     /** Started at the end of construction, when everything it answers about exists, and only when turned on. */
     private val api = LocalApi(this, application, preferences)
     val session = SessionState(this, application, preferences)
@@ -246,7 +289,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Adds the frames of [uris] to the open data, in time order with it. Their clock is matched to the open data's by
-     * the frames both recorded; their buses are numbered from [MERGED_BUS] up (then 2 × [MERGED_BUS], ...) so the
+     * the frames both recorded; their buses are numbered from [FrameStore.MERGED_BUS] up (then 2 × [FrameStore.MERGED_BUS], ...) so the
      * recordings stay apart, and are decoded like the bus they came from. A session's merge ([restoring]) that fails
      * keeps its place, so the merges after it keep their buses.
      */
@@ -257,7 +300,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val mine = store.owner
         busy = true
         status = "Reading the log to merge"
-        val busOffset = MERGED_BUS * (mergedLogs.size + 1)
+        val busOffset = FrameStore.MERGED_BUS * (mergedLogs.size + 1)
         viewModelScope.launch {
             var cut = false
             val result = withContext(Dispatchers.IO) {
@@ -304,9 +347,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     // ---- export
 
-    /** Writes the frames the Frames tab lists (all of them, or those its filter lets through), optionally only between marks A and B. */
+    /**
+     * Writes the frames the Frames tab lists (all of them, or those its filter lets through, less the copies it hides),
+     * optionally only between marks A and B.
+     */
     fun exportFrames(uri: Uri, csv: Boolean, window: Boolean) {
-        val filter = runCatching { Filter.compile(trace.filter, store.messages) { dbc.decoder(it.bus, it.id) } }.getOrNull()
+        val typed = runCatching { Filter.compile(trace.filter, store.messages) { dbc.decoder(it.bus, it.id) } }.getOrNull()
+        val filter = Filter.hiding(typed, hiddenCopies, NOT_A_COPY)
         val (from, to) = markWindow(window)
         // a candump log compressed and with the markers, as a recording is: what Open reads back
         export(uri, zstd = !csv) { out -> "${Export.frames(store, store.RowScan(filter).update(), from, to, csv, out, trace.markers.map { it.time to it.note })} frames saved" }
@@ -661,6 +708,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 signals.capSharedStems(namedKeys)
+                signals.capBursts(namedKeys)
                 "$note named $named fields of ${events.size} events: check them on a plot before you add them"
             }.getOrElse {
                 // stopped because other data was opened: [reset] cleared everything this was about
@@ -695,7 +743,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val answers = JSONArray(array).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
                 // other data was opened meanwhile: the answer is about frames that are gone
                 if (store.messages.getOrNull(message.index) !== message) return@runCatching ""
-                val fits = withContext(Dispatchers.Default) { fits(message, answers, p) }
+                // read here, on the main thread: Decode's fields, with their spans, for bursts
+                val selector = signals.selectorFor(message)
+                val decoded = signals.spanned()
+                val fits = withContext(Dispatchers.Default) { fits(message, answers, p, selector, decoded) }
                 claudeFits = claudeFits.filter { it.message !== message } + fits
                 if (fits.isEmpty()) "$note could tell no field" else "$note proposes ${fits.size} fields: check them on a plot, tick the ones to add"
             }.getOrElse { "Naming: ${it.message ?: it.javaClass.simpleName}" }
@@ -794,9 +845,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /**
      * The model's [answers] as suggestions for [message]: inside the payload (either byte order), clear of the DBC's fields and of
      * each other on every page they share, unique DBC names; low confidence where they rest on few frames or flips,
-     * or changed only once or only at the start or end of the log.
+     * or changed only once or only at the start or end of the log, or only in a burst among [decoded] (Decode's fields
+     * and their spans); [selector] is the message's ([SignalState.selectorFor]).
      */
-    private fun fits(message: FrameStore.Message, answers: List<JSONObject>, p: FrameStore.Payloads): List<Suggestion> {
+    private fun fits(message: FrameStore.Message, answers: List<JSONObject>, p: FrameStore.Payloads, selector: Signal?, decoded: List<Pair<Suggestion, IntArray?>>): List<Suggestion> {
         val decoder = dbc.decoder(message.bus, message.id)
         val placed = decoder?.signals.orEmpty().toMutableList()
         val names = placed.mapTo(HashSet()) { it.name }
@@ -815,16 +867,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             signal.valueNames = o.optJSONObject("values")?.let { v -> v.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to Fill.label(v.optString(k)) } }.filter { it.second.isNotEmpty() }.toMap() }.orEmpty()
             val mux = decoder?.multiplexor
             val few = Fill.few(p, signal, mux)
-            val thin = Fill.thin(p, signal, mux, store.firstTime, store.lastTime)
-            val cap = minOf(if (few) Fill.LOW else 1.0, if (thin != null) Fill.THIN else 1.0)
-            Suggestion(message, signal, o.optString("reason").take(200) + (if (few) " Rests on few frames." else "") + (thin?.let { " · $it" } ?: ""), Fill.confidence(o.optDouble("confidence", 0.5), cap), decoder?.name)
+            val thin = Fill.caveats(p, signal, mux, store.firstTime, store.lastTime)
+            val cap = minOf(if (few) Fill.LOW else 1.0, if (thin.isNotEmpty()) Fill.THIN else 1.0)
+            Suggestion(message, signal, o.optString("reason").take(200) + (if (few) " Rests on few frames." else "") + thin.joinToString("") { " · $it" }, Fill.confidence(o.optDouble("confidence", 0.5), cap), decoder?.name)
         }.let { found ->
             val stems = Fill.sharedStem(found.map { it.signal.name })
-            if (stems.isEmpty()) found
-            else found.map { s ->
-                if (s.signal.name !in stems) s
-                else s.sameNameCapped()
-            }
+            found.map { s -> if (s.signal.name in stems) s.sameNameCapped() else s }
+        }.let { found ->
+            // a burst (a shutdown, a wake-up) is looked for among these and Decode's fields, less those these replace
+            if (found.isEmpty()) return@let found
+            val others = decoded.filter { (a, _) -> a.message !== message || found.none { Fill.clash(it.signal, a.signal) } }.map { it.second }
+            val mine = found.map { s -> if (selector == null || selector.fits(p.length)) Fill.changeSpan(p, s.signal, selector) else null }
+            val bursts = Fill.bursts(mine + others)
+            found.mapIndexed { i, s -> bursts[i]?.let { s.thinCapped(it.note(store.firstTime)) } ?: s }
         }
     }
 
@@ -858,17 +913,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val around = changedAround(IntArray(timed.size) { timed[it].value[0].at!! }, second).map { it.take(15) }
         // every signal the report shows, read in one pass: its value at the start and every change (12 told, all counted)
         val keys = LinkedHashSet<PlotKey>()
+        val fieldKeys = HashSet<PlotKey>()
         for ((i, entry) in timed.withIndex()) {
-            for (f in entry.value.take(CLAUDE_FIELDS)) keys += PlotKey(f.message.bus, f.message.id, f.signal.name)
+            for (f in entry.value.take(CLAUDE_FIELDS)) PlotKey(f.message.bus, f.message.id, f.signal.name).let { keys += it; fieldKeys += it }
             for ((k, _) in around[i]) keys += k
         }
         val requests = ArrayList<Triple<FrameStore.Message, DbcMessage, Signal>>()
         val index = HashMap<PlotKey, Int>()
+        // how each undocumented field moves: one of a few states is marked, for the model to name each value
+        val steps = ArrayList<Fill.Steps?>()
         for (key in keys) {
             val (decoder, signal) = signalOf(key) ?: continue
             val message = messageOf(key) ?: continue
             index[key] = requests.size
             requests += Triple(message, decoder, signal)
+            steps += if (key in fieldKeys) Fill.Steps(signal.size) else null
         }
         val count = IntArray(requests.size)
         val first = FloatArray(requests.size)
@@ -879,6 +938,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         fun v(signal: Signal, x: Float) = signal.valueNames[x.toLong()] ?: "%g".format(x)
         store.values(requests) { r, time, value ->
             val x = value.toFloat()
+            steps[r]?.let { val signal = signalFor[r]; it.add(Math.round((value - signal.offset) / signal.factor)) }
             if (count[r] == 0) first[r] = x
             else if (x != previous[r]) {
                 if (moves[r] < 12) told[r].append(", %.1f s -> %s".format(time / FrameStore.TICKS_PER_SECOND.toFloat(), v(signalFor[r], x)))
@@ -900,7 +960,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val (number, fields) = entry
                 val at = fields[0].at!!
                 append("\nEvent $number at %.2f s%s\nIts undocumented fields:\n".format(seconds(at), store.clock(at)?.let { " ($it)" }.orEmpty()))
-                fields.take(CLAUDE_FIELDS).forEachIndexed { k, f -> changes(PlotKey(f.message.bus, f.message.id, f.signal.name))?.let { append("  F${k + 1} $it\n") } }
+                fields.take(CLAUDE_FIELDS).forEachIndexed { k, f ->
+                    val key = PlotKey(f.message.bus, f.message.id, f.signal.name)
+                    val enum = index[key]?.let { steps[it] }?.takeIf { it.enum }?.let { " (enum, ${it.count} values: name each)" }.orEmpty()
+                    changes(key)?.let { append("  F${k + 1} $it$enum\n") }
+                }
                 append("Documented signals that changed within a second of it, and rarely otherwise:\n")
                 for ((k, _) in around[i]) changes(k)?.let { append("  ${k.signal} $it\n") }
             }
@@ -1098,13 +1162,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val REMOTE_ENABLED = "remoteEnabled"
         const val REMOTE_TOKEN = "remoteToken"
-        /** A merged recording's buses are numbered from here: bus 1 of the first merged log is bus 11. */
-        const val MERGED_BUS = 10
+        /** The Frames tab's term, and the saved frames', for leaving out [hiddenCopies]. */
+        const val NOT_A_COPY = "not a copy"
         private val PLOT_ITEM = Regex("""\b(\d{1,3}):(?:0x)?([0-9A-Fa-f]{1,8}):([A-Za-z_]\w*)""")
         private val MARK_ITEM = Regex("""@(\d+(?:\.\d+)?)(?:=([^\s,;]+))?""")
         /** Events asked about in one request, and fields shown of each: the model's answer has to fit. */
         private const val CLAUDE_BATCH = 8
         private const val CLAUDE_FIELDS = 20
+        /** How often [copies] is worked out at most. */
+        private const val COPIES_EVERY_MS = 3_000L
         /** Filling in a message's bits: the window around a change, how many changes are checked, signals and markers listed. */
         private val FILL_SPAN = (FrameStore.TICKS_PER_SECOND / 4).toInt()
         private const val FILL_MOMENTS = 200

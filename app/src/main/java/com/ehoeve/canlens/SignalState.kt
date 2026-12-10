@@ -107,7 +107,7 @@ class SignalState(
         generation++
         searchJob?.cancel(); searchJob = null; searching = false
         decodeJob?.cancel(); decodeJob = null; decoding = false
-        findResults = emptyList(); findPoints.clear(); findStatus = ""; autoResults = emptyList(); autoStatus = ""
+        findResults = emptyList(); findPoints.clear(); findStatus = ""; autoResults = emptyList(); autoStatus = ""; spans = emptyMap()
         drafts.clear()
     }
 
@@ -172,6 +172,8 @@ class SignalState(
                 }
             }
             if (started != generation) return@launch
+            // the old spans are of fewer frames (a stream) or of fields no longer listed
+            spans = emptyMap()
             // a name given before (an event's, typed in) stays with the same bits of the same message; which event they belong
             // to, if any, is this run's: they may have changed again, or the moment was dropped from a long stream
             val given = autoResults.filter { it.confidence >= NAMED }.associateBy { Triple(it.message, it.signal.start, it.signal.size) }
@@ -181,6 +183,8 @@ class SignalState(
             })
             // decoding by itself during a stream: what is new is said, since nobody may be looking at the list
             val fresh = autoResults.filter { it.confidence >= NAMED && key(it) !in named }
+            addSpans()
+            if (started != generation) return@launch
             if (keepDecoding && fresh.isNotEmpty()) report("Decode found " + fresh.take(3).joinToString { "${hexId(it.message.id)} ${it.signal.name}" } + if (fresh.size > 3) " and ${fresh.size - 3} more" else "")
             // what was found is counted where it is listed, as names are given and fields added
             autoStatus = result.fold(
@@ -253,7 +257,8 @@ class SignalState(
                 }
             }
             if (started != generation) return@launch
-            result.onSuccess { found -> autoResults = autoResults.filter { !it.evidence.startsWith("From ") } + found }
+            result.onSuccess { found -> autoResults = autoResults.filter { !it.evidence.startsWith("From ") } + found; addSpans() }
+            if (started != generation) return@launch
             autoStatus = result.fold(
                 { found ->
                     val fit = found.count { it.confidence >= NAMED }
@@ -361,14 +366,19 @@ class SignalState(
         if (autoResults.any { it.message === s.message && it !in parts && it.signal.name == name }) name += parts.minOf { it.signal.start }
         val signal = if (parts.size == 1) s.signal.renamed(name).also { it.valueNames = values } else {
             val low = parts.minOf { it.signal.start }
-            Signal(name, low, parts.maxOf { it.signal.start + it.signal.size } - low, true, false, 1.0, 0.0, "", s.signal.muxValue, false)
+            Signal(name, low, parts.maxOf { it.signal.start + it.signal.size } - low, true, false, 1.0, 0.0, "", s.signal.muxValue, false).also { it.valueNames = values }
         }
         val merged = parts.filter { it !== s }.toSet()
-        val mux = selectorFor(s.message)
-        val reason = Fill.thin(store.payloads(s.message), signal, mux, store.firstTime, store.lastTime)
-        val confidence = Fill.confidence(NAMED, if (reason != null) Fill.THIN else 1.0)
-        autoResults = autoResults.filter { it !in merged }.map { if (it === s) it.copy(signal, it.evidence + (reason?.let { r -> " · $r" } ?: ""), confidence) else it }
-        return key(s.copy(signal, "", confidence))
+        val reasons = Fill.caveats(store.payloads(s.message), signal, selectorFor(s.message), store.firstTime, store.lastTime)
+        val confidence = Fill.confidence(NAMED, if (reasons.isNotEmpty()) Fill.THIN else 1.0)
+        autoResults = autoResults.filter { it !in merged }.map { if (it === s) it.copy(signal, it.evidence + reasons.joinToString("") { r -> " · $r" }, confidence) else it }
+        val named = key(s.copy(signal, "", confidence))
+        // merged fields change whenever one of their parts does
+        if (merged.isNotEmpty()) {
+            val joined = parts.mapNotNull { spans[key(it)] }
+            spans = spans - parts.map(::key).toSet() + (named to joined.takeIf { it.isNotEmpty() }?.let { j -> intArrayOf(j.minOf { it[0] }, j.maxOf { it[1] }) })
+        }
+        return named
     }
 
     /** The selector of [message]'s pages: the DBC's multiplexor, else the one Decode found; null when it has none. */
@@ -387,6 +397,38 @@ class SignalState(
             if (s !in down) s
             else s.sameNameCapped()
         }
+    }
+
+    /**
+     * The first and last change ([Fill.changeSpan]) of each listed field, by [key]: worked out once per decode ([addSpans]),
+     * for bursts ([Fill.bursts]) to be looked for among them without reading the frames again.
+     */
+    private var spans: Map<String, IntArray?> = emptyMap()
+
+    /** The listed fields with their [spans] (null: never changed, or not worked out). */
+    fun spanned(): List<Pair<Suggestion, IntArray?>> = autoResults.map { it to spans[key(it)] }
+
+    /** Works out [spans] of the listed fields that have none, off the main thread. */
+    private suspend fun addSpans() {
+        val started = generation
+        val fields = autoResults.filter { key(it) !in spans }
+        if (fields.isEmpty()) return
+        val selectors = fields.mapTo(HashSet()) { it.message }.associateWith(::selectorFor)
+        val found = withContext(Dispatchers.Default) { Fill.changeSpans(store, fields.map { Triple(it.message, it.signal, selectors[it.message]) }) }
+        if (started == generation) spans = spans + fields.indices.associate { key(fields[it]) to found[it] }
+    }
+
+    /**
+     * Lowers the confidence of newly named fields in [keys] that changed only in a burst with others ([Fill.bursts], a
+     * shutdown or a wake-up), looked for among all of Decode's fields ([spans]), off the main thread.
+     */
+    suspend fun capBursts(keys: Set<String>) {
+        if (keys.isEmpty()) return
+        val asked = generation
+        val fields = spanned()
+        val found = withContext(Dispatchers.Default) { fields.zip(Fill.bursts(fields.map { it.second })).mapNotNull { (f, b) -> b?.let { key(f.first) to it } }.toMap() }
+        if (asked != generation || found.isEmpty()) return
+        autoResults = autoResults.map { s -> found[key(s)]?.takeIf { key(s) in keys }?.let { s.thinCapped(it.note(store.firstTime)) } ?: s }
     }
 
     /** Gives [old] another [signal] (a name, value names), as the user or the assistant chose: listed with the named ones. */

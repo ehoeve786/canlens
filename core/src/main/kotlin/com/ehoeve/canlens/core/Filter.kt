@@ -190,6 +190,13 @@ class Filter private constructor(private val parts: Array<Node>, /** The text of
             else Filter(Array(groups.size) { Parser(groups[it], messages, decoder).all() }, groups.map { it.joinToString(" ") })
         }
 
+        /** [filter] (null: every frame) that also leaves out the frames of [hidden], as a term of its own; [filter] itself when none is hidden. */
+        fun hiding(filter: Filter?, hidden: Set<FrameStore.Message>, term: String): Filter? {
+            if (hidden.isEmpty()) return filter
+            val node = Node { message, _, _, _, _, _ -> message !in hidden }
+            return if (filter == null) Filter(arrayOf(node), listOf(term)) else Filter(filter.parts + node, filter.terms + term)
+        }
+
         /** The terms that stand side by side outside all brackets; the whole text as one when an `or` joins them. */
         private fun split(tokens: List<String>): List<List<String>> {
             val groups = ArrayList<List<String>>()

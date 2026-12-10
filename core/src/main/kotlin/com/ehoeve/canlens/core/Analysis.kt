@@ -424,8 +424,11 @@ object Analysis {
         return result
     }
 
-    /** [FrameStore.payloads] of each of [messages], by message index, in one pass over the store. */
-    fun payloads(store: FrameStore, messages: Collection<FrameStore.Message>): HashMap<Int, FrameStore.Payloads> {
+    /**
+     * [FrameStore.payloads] of each of [messages], by message index, in one pass over the store; at most [limit] first
+     * frames each, and only those whose time is in its [span] (null: any time).
+     */
+    fun payloads(store: FrameStore, messages: Collection<FrameStore.Message>, limit: Int = Int.MAX_VALUE, span: (FrameStore.Message) -> IntRange? = { null }): HashMap<Int, FrameStore.Payloads> {
         val chunks = store.chunks
         val held = chunks.sumOf { it.size.toLong() }
         val list = messages.toList()
@@ -434,28 +437,44 @@ object Analysis {
         val times = arrayOfNulls<IntArray>(list.size)
         val data = arrayOfNulls<ByteArray>(list.size)
         val n = IntArray(list.size)
+        val from = IntArray(list.size)
+        val to = IntArray(list.size)
         for ((s, message) in list.withIndex()) {
             slot[message.index] = s
             lengths[s] = message.data.size.coerceAtLeast(1)
-            // its frame count is right for a log; a live store may have dropped some, and frames may still arrive
-            val capacity = minOf(message.count, held, (Int.MAX_VALUE / lengths[s]).toLong()).toInt().coerceAtLeast(16)
+            val range = span(message)
+            from[s] = range?.first ?: Int.MIN_VALUE
+            to[s] = range?.last ?: Int.MAX_VALUE
+            // its frame count is right for a log; a live store may have dropped some, and frames may still arrive; a span
+            // holds fewer, and grows as needed
+            val capacity = minOf(message.count, held, limit.toLong(), if (range != null) 256L else Long.MAX_VALUE, (Int.MAX_VALUE / lengths[s]).toLong()).toInt().coerceAtLeast(16)
             times[s] = IntArray(capacity)
             data[s] = ByteArray(capacity * lengths[s])
         }
-        for (chunk in chunks) {
+        // chunks are in time order: those before every span are skipped, and the pass ends after the last span
+        val first = from.minOrNull() ?: Int.MIN_VALUE
+        val last = to.maxOrNull() ?: Int.MAX_VALUE
+        // with a [limit], the pass ends once every message has its frames
+        var full = 0
+        scan@ for (chunk in chunks) {
             val size = chunk.size
+            if (size == 0 || chunk.time[size - 1] < first) continue
+            if (chunk.time[0] > last) break
             val blob = chunk.blob.reader()
             for (i in 0 until size) {
                 val m = chunk.message[i].toInt() and 0xFFFF
                 if (m >= slot.size) continue
                 val s = slot[m]
-                if (s < 0) continue
+                if (s < 0 || n[s] >= limit) continue
+                val time = chunk.time[i]
+                if (time < from[s] || time > to[s]) continue
                 val length = lengths[s]
                 var t = times[s]!!
                 if (n[s] == t.size) { t = t.copyOf(n[s] * 2); times[s] = t; data[s] = data[s]!!.copyOf(n[s] * 2 * length) }
                 val start = chunk.start(i)
                 blob.get(start, data[s]!!, n[s] * length, minOf(length, chunk.end[i] - start))
-                t[n[s]++] = chunk.time[i]
+                t[n[s]++] = time
+                if (n[s] == limit && ++full == list.size) break@scan
             }
         }
         val result = HashMap<Int, FrameStore.Payloads>(list.size * 2)

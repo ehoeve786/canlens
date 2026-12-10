@@ -103,4 +103,72 @@ class FillTest {
         assertTrue(Fill.sharedStem(listOf("flag1")).isEmpty())
         assertEquals(setOf("flag1", "flag2"), Fill.sharedStem(listOf("flag1", "flag2")))
     }
+
+    @Test fun aBurstOfFieldsIsCapped() {
+        val tick = FrameStore.TICKS_PER_SECOND.toInt()
+        val at = 300 * tick
+        // five fields that each change only within one second (a shutdown), anywhere in the log
+        val burst = List(5) { intArrayOf(at + it * tick / 10, at + it * tick / 10 + tick / 4) }
+        // one that also changed a minute before, one that never changed, one a second later than the rest
+        val spans = burst + listOf(intArrayOf(at - 60 * tick, at), null, intArrayOf(at + 3 * tick, at + 3 * tick))
+        val found = Fill.bursts(spans)
+        for (i in 0 until 5) {
+            assertEquals(4, found[i]?.others)
+            assertEquals(at, found[i]?.at)
+        }
+        assertNull(found[5]); assertNull(found[6]); assertNull(found[7])
+        assertEquals("changed only in a burst with 4 others at 300.0 s", found[0]!!.note(0))
+        // four together is not a burst
+        assertTrue(Fill.bursts(burst.take(4)).all { it == null })
+        // spread over 1.5 s: no one-second window holds all five
+        assertTrue(Fill.bursts(List(5) { intArrayOf(at + it * 3 * tick / 8, at + it * 3 * tick / 8) }).all { it == null })
+    }
+
+    @Test fun burstsAcrossMessagesInAStore() {
+        val store = FrameStore()
+        // 0x100..0x104 each flip one byte once at 60 s; 0x105 counts all through
+        for (i in 0 until 1200) for (id in 0x100..0x105) {
+            val value = if (id == 0x105) i and 0xFF else if (i >= 600) 1 else 0
+            store.frame(i * 100_000L + id, 0, id, byteArrayOf(value.toByte()), 0, 1)
+        }
+        val fields = store.messages.map { Triple(it, le(0, 8), null) }
+        val found = Fill.bursts(Fill.changeSpans(store, fields))
+        for (k in 0 until 5) assertEquals(4, found[k]?.others)
+        assertNull(found[5])
+        // a capped suggestion keeps its evidence and notes the burst once
+        val s = Suggestion(store.messages[0], le(0, 8), "named", 0.9).thinCapped(found[0]!!.note(store.firstTime))
+        assertEquals(Fill.THIN, s.confidence, 0.0)
+        assertEquals(s.evidence, s.thinCapped(found[0]!!.note(store.firstTime)).evidence)
+        assertTrue(s.evidence.startsWith("named · changed only in a burst with 4 others at 60.0 s"))
+    }
+
+    @Test fun enumsJumpBetweenAFewValues() {
+        fun of(vararg values: Int) = payloads(*values)
+        // a gear: P=1 R=2 N=3 D=4, mostly P <-> D
+        assertTrue(Fill.enumLike(of(1, 1, 4, 4, 1, 2, 3, 4, 4, 1), le(0, 3), null))
+        // values that are not side by side
+        assertTrue(Fill.enumLike(of(0, 5, 0, 9, 5, 9, 0), le(0, 4), null))
+        // a counter, a ramp, a flag, a two-value field, one with too many values
+        assertFalse(Fill.enumLike(of(*IntArray(40) { it and 15 }), le(0, 4), null))
+        assertFalse(Fill.enumLike(of(*IntArray(40) { (it * 2) and 15 }), le(0, 4), null))
+        assertFalse(Fill.enumLike(of(1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 3, 4), le(0, 4), null))
+        assertFalse(Fill.enumLike(of(0, 1, 0, 1, 0), le(0, 1), null))
+        assertFalse(Fill.enumLike(of(0, 3, 0, 3, 0), le(0, 2), null))
+        assertFalse(Fill.enumLike(of(*IntArray(60) { (it * 37) and 63 }), le(0, 6), null))
+        // a signed number around 0 steps by one through the wrap
+        assertFalse(Fill.enumLike(of(0, 255, 254, 255, 0, 1, 2, 1, 0), le(0, 8), null))
+        // the caveats a name gets: an unnamed enum, and nothing once its values have names
+        val values = intArrayOf(1, 1, 4, 4, 1, 2, 3, 4, 4, 1)
+        val gear = FrameStore.Payloads(IntArray(values.size) { it * 1000 }, ByteArray(values.size) { values[it].toByte() }, 1, values.size)
+        assertEquals(listOf(Fill.UNNAMED_ENUM), Fill.caveats(gear, le(0, 3), null, 0, 9000))
+        assertTrue(Fill.caveats(gear, le(0, 3).also { it.valueNames = mapOf(1L to "P", 2L to "R", 3L to "N", 4L to "D") }, null, 0, 9000).isEmpty())
+        // thin as well: changed once
+        val once = FrameStore.Payloads(IntArray(4) { it * 3000 }, byteArrayOf(0, 0, 1, 1), 1, 4)
+        assertEquals(listOf("changed only once"), Fill.caveats(once, le(0, 1), null, 0, 9000))
+        // fed one value at a time, as the events report reads them
+        val steps = Fill.Steps(3)
+        for (v in listOf(1, 4, 1, 2, 4)) steps.add(v.toLong())
+        assertTrue(steps.enum)
+        assertEquals(3, steps.count)
+    }
 }

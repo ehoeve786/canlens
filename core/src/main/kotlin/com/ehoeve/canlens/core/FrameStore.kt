@@ -96,6 +96,9 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
 
         /** The car bus the frame was on: [bus] itself, or the one a sent frame went out on. */
         val carBus: Int get() = if (bus in SENT_BUS until 2 * SENT_BUS) bus - SENT_BUS else bus
+
+        /** Which recording the frame came from: 0 for the open data, 1 for the first merged log ([MERGED_BUS]), and so on. */
+        val recording: Int get() = (bus and 63) / MERGED_BUS
     }
 
     /** [chunks] and [messages] published as one, so a reader never pairs the chunks of a merge with the messages from before it. */
@@ -831,6 +834,8 @@ class FrameStore(val maxChunks: Int = 40) : FrameSink {
     companion object {
         /** Sent frames are on this bus plus the car bus they went out on ([Message.sent]). */
         const val SENT_BUS = 128
+        /** A merged recording's buses are numbered from here, merge by merge: bus 1 of the first merged log is 11, of the second 21. */
+        const val MERGED_BUS = 10
         const val CHUNK_BITS = 18
         const val CAPACITY = 1 shl CHUNK_BITS
         /** What one [Chunk] takes from [allocate]: 8 payload bytes, time, message, end and the change mask, 19 bytes a frame. */
