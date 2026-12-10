@@ -31,7 +31,8 @@ object FirmwareLog {
     private val BEGIN = Regex("""fw_update: begin: (\d+) bytes into (\S+)""")
     private val VERIFIED = Regex("""fw_update: verified, next boot: (\S+)""")
     private val STOPPED = Regex("""fw_update: stopped at (\d+) of \d+ bytes: (.*)""")
-    private val BOOT = Regex("""boot: reset=(\d+) running=(\S+) state=(\S+) boot=(\S+) last_invalid=(\S+) V=(.*)""")
+    // since 2026-12-09 the firmware adds "(<reset name>) prev_uptime=<n>s|lost" after the reset, and ", <n> ms ago" after V
+    private val BOOT = Regex("""boot: reset=(\d+)(?: \([^)]*\))?(?: prev_uptime=\S+)? running=(\S+) state=(\S+) boot=(\S+) last_invalid=(\S+) V=([^,]*)""")
     private val RESET = Regex("""reset reason=(\d+)""")
     private val CRASH_RESETS = setOf(4, 5, 6, 7, 9)
 

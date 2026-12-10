@@ -38,10 +38,15 @@ object EspImage {
     fun sha256(image: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(image))
 
     /**
-     * Whether the DashKit's "V" line text (`<date> <time>`, perhaps with `,<version>` after it) is [app]'s build. The
-     * date comes from __DATE__, which pads a one-digit day with a space: spaces are squeezed before comparing.
+     * Whether the DashKit's "V" line text is [app]'s build. The text is `<date> <time>`, perhaps followed by
+     * `,<version>` or, since 2026-12-10, ` <short commit>` (`-dirty` possible). The image holds no commit, so the date
+     * and time decide. The date comes from __DATE__, which pads a one-digit day with a space: spaces are squeezed.
      */
-    fun sameBuild(v: String, app: App): Boolean = squeeze(v.substringBefore(',')) == app.build
+    fun sameBuild(v: String, app: App): Boolean =
+        squeeze(v.substringBefore(',')).split(' ').take(BUILD_WORDS).joinToString(" ") == app.build
+
+    /** `Dec 10 2026 03:46:55`: month, day, year, time. */
+    private const val BUILD_WORDS = 4
 
     private fun squeeze(text: String) = text.trim().replace(Regex("\\s+"), " ")
 

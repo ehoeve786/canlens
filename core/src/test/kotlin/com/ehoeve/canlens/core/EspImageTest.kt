@@ -44,6 +44,16 @@ class EspImageTest {
     }
 
     @Test
+    fun matchesTheVLineWithACommitAfterTheTime() {
+        val app = EspImage.app(image())!!
+        assertTrue(EspImage.sameBuild("Dec  6 2026 21:04:05 03b507c", app))
+        assertTrue(EspImage.sameBuild("Dec 6 2026 21:04:05 03b507c-dirty", app))
+        assertFalse("a real rollback", EspImage.sameBuild("Dec  5 2026 21:04:05 28dca85", app))
+        assertFalse(EspImage.sameBuild("Dec  6 2026 21:04:04 03b507c", app))
+        assertFalse(EspImage.sameBuild("Dec  6 2026", app))
+    }
+
+    @Test
     fun hashesAsSha256Hex() {
         assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", EspImage.sha256(ByteArray(0)))
     }
