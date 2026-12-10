@@ -340,8 +340,10 @@ class LiveState(
             update()
             output.write(image)
             output.flush()
-            var line: String
+            var line = ""
+            var before: String
             do {
+                before = line
                 line = input.readLine()?.trim() ?: throw IOException("the comma closed the connection without an answer")
                 val bytes = InstallSteps.bytesLine(line)
                 when {
@@ -351,10 +353,12 @@ class LiveState(
                         update()
                     }
                     line == "W" -> { steps.start(InstallSteps.Step.CHECK, "Verifying"); update() }
-                    // the DashKit's log; after its restart, its boot line too (dashkitd relays it before "O,restarted")
-                    line.startsWith("L ") -> { val text = line.removePrefix("L "); steps.log(text); facts.readUpdate(text, steps); facts.readBoot(text); update() }
+                    line.startsWith("L ") -> { val text = line.removePrefix("L "); steps.log(text); facts.readUpdate(text, steps); update() }
                 }
             } while (!line.startsWith("O,") && !line.startsWith("R "))
+            // the new firmware's boot line, which dashkitd relays as the last line before "O,restarted"; one logged
+            // earlier, during the upload, is the old firmware's (the DashKit logs it again whenever a host starts talking)
+            if (line == "O,restarted" && before.startsWith("L ")) facts.readBoot(before.removePrefix("L "))
             line
         }
 
