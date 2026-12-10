@@ -254,4 +254,23 @@ class AutoDecodeTest {
             runCatching { LogReader.read(bytes.inputStream(), { _, _, _, _, _, _ -> true }) }.exceptionOrNull()?.let { assertTrue("$size: $it", it is java.io.IOException) }
         }
     }
+
+    @Test fun copiesOfALowerBusAreFound() {
+        val store = FrameStore()
+        for (i in 0 until 400) {
+            val frame = byteArrayOf(i.toByte(), (i * 7).toByte())
+            store.frame(i * 10_000L, 0, 0x100, frame, 0, 2)
+            store.frame(i * 10_000L + 1, 2, 0x100, frame, 0, 2)                                // the party bus seen twice
+            store.frame(i * 10_000L + 2, FrameStore.SENT_BUS, 0x100, frame, 0, 2)              // sent: never a copy
+            store.frame(i * 10_000L + 3, 0, 0x200, byteArrayOf(i.toByte()), 0, 1)
+            store.frame(i * 10_000L + 4, 1, 0x200, byteArrayOf((i + 1).toByte(), 1), 0, 2)    // another message with the id
+        }
+        val copies = AutoDecode.copyMessages(store)
+        assertEquals(listOf(2 to 0x100), copies.map { it.bus to it.id })
+        // the frames table's filter leaves them out, as a term of its own
+        val hiding = Filter.hiding(null, copies, "copies hidden")!!
+        assertEquals(listOf("copies hidden"), hiding.terms)
+        for (m in store.messages) assertEquals(m !in copies, hiding.test(m, 0, m.data, 0, m.data.size, 0))
+        assertNull(Filter.hiding(null, emptySet(), "copies hidden"))
+    }
 }

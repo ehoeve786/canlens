@@ -102,7 +102,9 @@ fun TraceScreen(model: AppModel, selected: FrameStore.Message?, onSelect: (Frame
     // while a filter is being typed and doesn't read yet, the last one that did stays in force
     val lastGood = remember { arrayOfNulls<Filter>(1) }
     if (compiled.isSuccess) lastGood[0] = compiled.getOrNull()
-    val filter = lastGood[0]
+    // copies of a lower bus's messages stay out unless asked for: a term of the filter
+    val hidden = model.hiddenCopies
+    val filter = remember(lastGood[0], hidden) { Filter.hiding(lastGood[0], hidden, "not a copy") }
 
     val cursor = trace.cursorNow
     val following = trace.following
@@ -167,7 +169,7 @@ fun TraceScreen(model: AppModel, selected: FrameStore.Message?, onSelect: (Frame
                     // what memory holds (a long live stream drops its oldest), and with a filter how many of those it lets through
                     val held = store.chunks.sumOf { it.size.toLong() }
                     val dropped = store.frameCount - held
-                    if (error != null || !trace.fixed) Text(error ?: why ?: ((if (trace.filter.isBlank()) "%,d frames".format(held) else "%,d of %,d frames".format(shown?.size ?: 0, held)) +
+                    if (error != null || !trace.fixed) Text(error ?: why ?: ((if (filter == null) "%,d frames".format(held) else "%,d of %,d frames".format(shown?.size ?: 0, held)) +
                         if (dropped > 0) " · the oldest %,d no longer held".format(dropped) else ""))
                     // Fixed has each message as it stood at the cursor: early in a log that is only the few that had sent by then
                     else Row {
@@ -190,6 +192,7 @@ fun TraceScreen(model: AppModel, selected: FrameStore.Message?, onSelect: (Frame
                         trailingIcon = { Icon(Icons.Default.Close, "Forget this filter", Modifier.size(16.dp).clickable { trace.forgetFilter(recent) }) })
                 }
             }
+            CopiesChip(model, Modifier.padding(horizontal = 12.dp))
             if (help) Text(FILTER_HELP, Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), style = CELL, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
                 val head = CELL.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)

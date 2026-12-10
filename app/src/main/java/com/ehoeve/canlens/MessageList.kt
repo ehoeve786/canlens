@@ -139,11 +139,14 @@ fun MessageList(model: AppModel, onFind: () -> Unit, onAuto: () -> Unit, onOpen:
         if (other == null || mine == null) null
         else IntArray(model.store.messages.size) { index -> model.store.messages[index].let { m -> mine.differences(other, m.bus, m.id, m.data.size * 8)?.count { it != 0 } ?: 0 } }
     }
-    val rows = remember(revision, filter, dbcs, activity, different, differentOnly) {
+    // copies of a lower bus's messages stay out unless asked for
+    val hidden = model.hiddenCopies
+    val rows = remember(revision, filter, dbcs, activity, different, differentOnly, hidden) {
         val needle = filter.trim().lowercase()
         val found = activity
         val differing = if (differentOnly) different else null
         model.store.messages.map { it to model.dbc.decoder(it.bus, it.id) }
+            .filter { (m, _) -> m !in hidden }
             .filter { (m, d) -> needle.isEmpty() || needle in hexId(m.id).lowercase() || (d != null && (needle in d.name.lowercase() || d.signals.any { s -> needle in s.name.lowercase() })) }
             .filter { (m, _) -> found == null || (found.getOrNull(m.index)?.onlyInside ?: 0) > 0 }
             .filter { (m, _) -> differing == null || (differing.getOrNull(m.index) ?: 0) > 0 }
@@ -196,6 +199,7 @@ fun MessageList(model: AppModel, onFind: () -> Unit, onAuto: () -> Unit, onOpen:
                 AssistChip(onClick = onAuto, label = { Text("Decode") })
                 FilterChip(selected = changedOnly, onClick = { changedOnly = !changedOnly }, label = { Text("Changed A–B") },
                     leadingIcon = if (changedOnly) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }) else null)
+                CopiesChip(model)
                 if (other != null) FilterChip(selected = differentOnly, onClick = { differentOnly = !differentOnly }, label = { Text("Differs from ${model.otherName}", maxLines = 1) },
                     trailingIcon = { Icon(Icons.Default.Close, "Stop comparing", Modifier.size(18.dp).clickable { model.clearCompare(); differentOnly = false }) })
             }
@@ -677,3 +681,11 @@ fun TimeBar(model: AppModel, modifier: Modifier = Modifier) {
 @SuppressLint("BatteryLife")
 private fun askToIgnoreBatteryOptimizations(packageName: String) =
     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri())
+
+/** Shows the messages that only copy a lower bus ([AppModel.copies]), hidden until it is on; nothing when there are none. */
+@Composable
+fun CopiesChip(model: AppModel, modifier: Modifier = Modifier) {
+    val count = model.copies.size
+    if (count > 0) FilterChip(selected = model.showCopies, onClick = { model.showCopies = !model.showCopies }, label = { Text("Show copies ($count)") }, modifier = modifier,
+        leadingIcon = if (model.showCopies) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }) else null)
+}

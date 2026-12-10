@@ -56,10 +56,10 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │       │   ├── FrameStore.kt          # in-order frame buffer (off-heap chunks); `owner` for writers next to a live stream
 │       │   ├── Dbc.kt                 # DBC parse/write, signals, mux, value names
 │       │   ├── LogReader.kt           # rlog, candump, CSV, ASC, compressed
-│       │   ├── Filter.kt              # frame filter language (bus, id, bytes, signals)
+│       │   ├── Filter.kt              # frame filter language (bus, id, bytes, signals); `hiding` copies
 │       │   ├── Analysis.kt            # value/correlation search, layout guesses
 │       │   ├── AutoDecode.kt          # automatic layout + fromCommunity
-│       │   ├── Fill.kt                # fill-in checks; few/thin confidence caps
+│       │   ├── Fill.kt                # fill-in checks; few/thin/burst/enum confidence caps
 │       │   ├── Naming.kt              # AI provider clients and fallback chain
 │       │   ├── Align.kt               # clock offset between two recordings of one drive
 │       │   ├── Export.kt              # write candump / signal CSV
@@ -158,8 +158,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 
 | Path | Role |
 |---|---|
-| `core/.../AutoDecode.kt` | Automatic layout + `fromCommunity` (length, mux pages, always-0 skip, misfit marking, lower-bus copies). |
-| `core/.../Fill.kt` | Validates “Fill in the bits” proposals; few-frames/flips cap (0.3); thin/once/edge cap (0.4); `sharedStem`. |
+| `core/.../AutoDecode.kt` | Automatic layout + `fromCommunity` (length, mux pages, always-0 skip, misfit marking, lower-bus copies). `copyMessages`: the messages the lists hide behind *Show copies (N)*. `Suggestion.thinCapped(note)` caps at 0.4 with a note (same-name, burst). |
+| `core/.../Fill.kt` | Validates “Fill in the bits” proposals; few-frames/flips cap (0.3); thin/once/edge cap (0.4); `sharedStem`; `bursts` (every change in one 1 s window with ≥4 other such fields → 0.4); `Steps`/`enumLike` (2–32 bits, 3–16 values, ≥¼ of changes skip a value, not a fixed step → named without value names → 0.4). |
 | `core/.../Naming.kt` | Provider clients and fallback chain (Claude, Grok, Gemini, OpenRouter, Mistral, Custom). |
 | `core/.../FrameStore.kt` | In-order frame buffer (off-heap chunks), one writer, many readers. |
 | `core/.../Dbc.kt` | DBC parse/write, signals, mux, value names, statuses. A signal's `[min\|max]` is kept (`Signal.min`/`max`, null for `[0\|0]`) through rename, `withLayout`, the signal editor and a rewritten message: all three derive through `Signal.copy`, so a field added to `Signal` carries over by default. |
@@ -199,6 +199,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| (this PR) | TODO 11, suggestion filters (owner's choices): **bursts** — a named field whose every change lies in one 1 s window shared with ≥4 other such fields (any messages, anywhere in the log; a shutdown or wake-up) is capped at 0.4, `changed only in a burst with N others at <t> s` (`Fill.bursts`, applied in `AppModel.fits` and after *Name the events* by `SignalState.capBursts`); **enums** — a field of ≥2 bits with 3–16 values that jumps (`Fill.Steps` / `enumLike`) is marked `(enum, N values: name each)` in the events report, the prompt asks for every value's name, and one named without value names is capped at 0.4 (`enum without value names`); **copies** — messages that copy a lower bus (`AutoDecode.copyMessages`, reusing `copies`; sent frames never) are hidden in Messages and Frames behind a *Show copies (N)* chip (`AppModel.copies`, worked out off the main thread when the messages change, at most every 3 s, not while loading; Frames via `Filter.hiding`). Tests in `FillTest`, `AutoDecodeTest`. |
 | [#76](https://github.com/ehoeve786/canlens/pull/76) | A stream started while a log loads (the session restore at start, then a tap on Live or a remote start) no longer shares the store with the load: the load writes only while it owns the store (`FrameStore.owner`, bumped by every `clear`, checked under the store's lock by `ifOwner`; tested in `StoreTest`), so a stream's start ends it, and it shows nothing; the session's merges are skipped; `mergeLogs` refuses while live. The live sink keeps a connection open when the store refuses a frame (the 2026-12-10 recording kept one frame per 2 s reconnect). Emulator test in `AppScreensTest`. |
 | [#77](https://github.com/ehoeve786/canlens/pull/77) | `HANDOFF.md`: on-device run 2 (build 483): live comma stream, remote start (step 18) passes; #76's race not hit by hand. Docs only. |
 | next | `HANDOFF.md`: the first comma install done, devices, analysis tooling (the charging script, not in git), related repos. Docs only. |
@@ -258,11 +259,7 @@ After #27, `AGENTS.md` was added on `main` as onboarding for people and agents (
 
 No `TODO`/`FIXME` markers in the Kotlin sources (`XXX` in DBC text is the standard unnamed node, not a task).
 
-**Suggestion filters still do not:**
-
-- **Shutdown-cluster heuristic** — many flags flipping together in a short window (&lt;1 s) near the end of the log are not grouped or down-ranked as one shutdown event. `Fill.thin` only looks at one field’s change times.
-- **Non-binary enum awareness** — a multi-bit field is not treated differently from a flag beyond the existing once/edge/few-flips caps and always-0 / always-max misfit checks.
-- **Cross-bus echoes in the UI** — `AutoDecode` already skips *suggestions* on a higher bus when ≥90% of its first 200 frames also appear on a lower bus (`copies()`, e.g. party bus on 0 and 2). The Messages/Frames lists still show both buses.
+**Suggestion filters:** the shutdown-burst cap, enum value naming and hiding cross-bus copies landed with TODO 11 (see history). Still open: grouping a burst's fields as one event in the Decode list (they are only capped), and a burst or enum check on community suggestions (they are not named by a model).
 
 **Operational:**
 

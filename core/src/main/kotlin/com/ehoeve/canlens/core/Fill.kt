@@ -13,6 +13,12 @@ object Fill {
     const val THIN = 0.4
     const val EDGE_FRACTION = 0.05
     const val EDGE_SECONDS = 30.0
+    /** A burst (a shutdown, a wake-up): at least [BURST_FIELDS] fields whose every change lies in one [BURST_SECONDS] window. */
+    const val BURST_SECONDS = 1.0
+    const val BURST_FIELDS = 5
+    /** How many values an enum takes ([Steps]); a named one without value names is at most [THIN]. */
+    val ENUM_VALUES = 3..16
+    const val UNNAMED_ENUM = "enum without value names"
 
     /** Whether [a] and [b] share a bit on a page both are present on (an unpaged field is on every page). */
     fun clash(a: Signal, b: Signal) = (a.muxValue < 0 || b.muxValue < 0 || a.muxValue == b.muxValue) && a.bits.any { it in b.bits }
@@ -62,22 +68,35 @@ object Fill {
     /** The model's [claimed] confidence in 0..1 (0.5 when it gave none that is finite), at most [cap]. */
     fun confidence(claimed: Double, cap: Double) = minOf(if (claimed.isFinite()) claimed.coerceIn(0.0, 1.0) else 0.5, cap)
 
+    /** Each frame of [signal]'s page in [p] (all frames when unpaged): its index and [signal]'s raw value, masked to its size. */
+    private inline fun eachValue(p: FrameStore.Payloads, signal: Signal, multiplexor: Signal?, action: (Int, Long) -> Unit) {
+        val ones = if (signal.size >= 64) -1L else (1L shl signal.size) - 1
+        val page = multiplexor?.takeIf { signal.muxValue >= 0 }
+        for (k in 0 until p.size) {
+            if (page != null && page.raw(p.data, k * p.length) != signal.muxValue.toLong()) continue
+            action(k, signal.raw(p.data, k * p.length) and ones)
+        }
+    }
+
+    /** The store times at which [signal]'s value in [p] changed. Muxed signals count only their page. */
+    private fun changeTimes(p: FrameStore.Payloads, signal: Signal, multiplexor: Signal?): List<Int> {
+        val changed = ArrayList<Int>()
+        var previous = 0L
+        var seen = false
+        eachValue(p, signal, multiplexor) { k, raw ->
+            if (seen && raw != previous) changed += p.times[k]
+            previous = raw
+            seen = true
+        }
+        return changed
+    }
+
     /**
      * Why [signal]'s changes in [p] are too thin to trust a name, or null: it changed only once, or every change
      * sits in the first or last edge of the log ([first] to [last], store ticks). Muxed signals count only their page.
      */
     fun thin(p: FrameStore.Payloads, signal: Signal, multiplexor: Signal?, first: Int, last: Int): String? {
-        val ones = if (signal.size >= 64) -1L else (1L shl signal.size) - 1
-        val page = multiplexor?.takeIf { signal.muxValue >= 0 }
-        val changed = ArrayList<Int>()
-        var previous = 0L
-        var seen = 0
-        for (k in 0 until p.size) {
-            if (page != null && page.raw(p.data, k * p.length) != signal.muxValue.toLong()) continue
-            val raw = signal.raw(p.data, k * p.length) and ones
-            if (seen++ > 0 && raw != previous) changed += p.times[k]
-            previous = raw
-        }
+        val changed = changeTimes(p, signal, multiplexor)
         if (changed.isEmpty()) return null
         val once = changed.size == 1
         val span = last.toLong() - first
@@ -92,6 +111,102 @@ object Fill {
             once -> "changed only once"
             else -> where
         }
+    }
+
+    /** A field all of whose changes lie in one [BURST_SECONDS] window with those of [others] other such fields, from [at] (store ticks). */
+    class Burst(val others: Int, val at: Int) {
+        /** The evidence note; [first] is the store's first time. */
+        fun note(first: Int) = "changed only in a burst with $others others at %.1f s".format((at.toLong() - first) / FrameStore.TICKS_PER_SECOND)
+    }
+
+    /** The first and last change of [signal] in [p] (store ticks), or null when it never changed. Muxed signals count only their page. */
+    fun changeSpan(p: FrameStore.Payloads, signal: Signal, multiplexor: Signal?): IntArray? =
+        changeTimes(p, signal, multiplexor).takeIf { it.isNotEmpty() }?.let { intArrayOf(it.first(), it.last()) }
+
+    /**
+     * For each field's [changeSpan] (null: it never changed), its [Burst] or null: a shutdown or wake-up, where many
+     * fields flip once together, says little about what each one means. A field is in one when every change it made
+     * lies in a [BURST_SECONDS] window that holds every change of at least [BURST_FIELDS] fields in all.
+     */
+    fun bursts(spans: List<IntArray?>): List<Burst?> {
+        val window = (BURST_SECONDS * FrameStore.TICKS_PER_SECOND).toLong()
+        val inside = spans.indices.filter { i -> spans[i]?.let { it[1].toLong() - it[0] <= window } == true }.sortedBy { spans[it]!![0] }
+        val firsts = LongArray(inside.size) { spans[inside[it]]!![0].toLong() }
+        val lasts = LongArray(inside.size) { spans[inside[it]]!![1].toLong() }
+        fun from(time: Long) = firsts.indexOfFirst { it >= time }.let { if (it < 0) firsts.size else it }
+        // how many fields lie wholly in the window that starts at field a's first change
+        val count = IntArray(inside.size) { a ->
+            var n = 0
+            var b = from(firsts[a])
+            while (b < firsts.size && firsts[b] <= firsts[a] + window) { if (lasts[b] <= firsts[a] + window) n++; b++ }
+            n
+        }
+        val result = arrayOfNulls<Burst>(spans.size)
+        for (x in inside.indices) {
+            // the windows that hold field x start at a first change between its last change less a window and its first
+            var best = -1
+            var a = from(lasts[x] - window)
+            while (a < firsts.size && firsts[a] <= firsts[x]) { if (best < 0 || count[a] > count[best]) best = a; a++ }
+            if (best >= 0 && count[best] >= BURST_FIELDS) result[inside[x]] = Burst(count[best] - 1, firsts[best].toInt())
+        }
+        return result.asList()
+    }
+
+    /** [bursts] of [fields] (message, signal, its message's multiplexor) in [store], their frames read a batch of messages at a time. */
+    fun bursts(store: FrameStore, fields: List<Triple<FrameStore.Message, Signal, Signal?>>): List<Burst?> {
+        val spans = arrayOfNulls<IntArray>(fields.size)
+        val byMessage = fields.indices.groupBy { fields[it].first }
+        for (batch in Analysis.batches(store, byMessage.keys.map { listOf(it) })) {
+            val loaded = Analysis.payloads(store, batch.flatten())
+            for (message in batch.flatten()) {
+                val p = loaded[message.index] ?: continue
+                for (i in byMessage.getValue(message)) {
+                    val (_, signal, mux) = fields[i]
+                    if (signal.fits(p.length) && (mux == null || mux.fits(p.length))) spans[i] = changeSpan(p, signal, mux)
+                }
+            }
+        }
+        return bursts(spans.asList())
+    }
+
+    /**
+     * Steps of a field's raw values, one at a time ([add]): whether it is an enum, a field of [size] bits (2 to 32) that
+     * takes 3 to 16 values and moves by jumps (at least a quarter of its changes skip a value), not by one step at a time
+     * (a smooth number) or by the same step nearly always (a counter). Steps are counted around the field's range.
+     */
+    class Steps(private val size: Int) {
+        private val mask = if (size >= 64) -1L else (1L shl size) - 1
+        private val values = HashSet<Long>()
+        private val deltas = HashMap<Long, Int>()
+        private var last = 0L
+        private var seen = false
+        private var changes = 0
+        private var jumps = 0
+
+        fun add(raw: Long) {
+            val v = raw and mask
+            if (values.size <= ENUM_VALUES.last) values += v
+            if (seen && v != last && values.size <= ENUM_VALUES.last) {
+                changes++
+                val up = (v - last) and mask
+                deltas.merge(up, 1, Int::plus)
+                if (minOf(up, mask + 1 - up) >= 2) jumps++
+            }
+            last = v
+            seen = true
+        }
+
+        val enum: Boolean get() = size in 2..32 && values.size in ENUM_VALUES && changes >= 2 && jumps * 4 >= changes &&
+            (deltas.values.maxOrNull() ?: 0) * 10 < changes * 9
+        val count: Int get() = values.size
+    }
+
+    /** Whether [signal] is an enum in [p] ([Steps]). Muxed signals count only their page. */
+    fun enumLike(p: FrameStore.Payloads, signal: Signal, multiplexor: Signal?): Boolean {
+        if (signal.size !in 2..32) return false
+        val steps = Steps(signal.size)
+        eachValue(p, signal, multiplexor) { _, raw -> steps.add(raw) }
+        return steps.enum
     }
 
     /**

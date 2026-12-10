@@ -12,8 +12,11 @@ class Suggestion(val message: FrameStore.Message, val signal: Signal, val eviden
     fun copy(signal: Signal = this.signal, evidence: String = this.evidence, confidence: Double = this.confidence, messageName: String? = this.messageName, at: Int? = this.at) =
         Suggestion(message, signal, evidence, confidence, messageName, at)
 
-    /** Capped at [Fill.THIN] because a field of the same message has nearly the same name ([Fill.sharedStem]); noted once. */
-    fun sameNameCapped() = copy(evidence = if (SAME_NAME in evidence) evidence else "$evidence · $SAME_NAME", confidence = minOf(confidence, Fill.THIN))
+    /** Capped at [Fill.THIN] for [note] (why), noted once. */
+    fun thinCapped(note: String) = copy(evidence = if (note in evidence) evidence else "$evidence · $note", confidence = minOf(confidence, Fill.THIN))
+
+    /** Capped at [Fill.THIN] because a field of the same message has nearly the same name ([Fill.sharedStem]). */
+    fun sameNameCapped() = thinCapped(SAME_NAME)
 
     companion object { const val SAME_NAME = "same name as neighbouring bits" }
 }
@@ -23,6 +26,9 @@ class Suggestion(val message: FrameStore.Message, val signal: Signal, val eviden
  * multiplexing), then names for the fields that follow an already decoded signal or changed only at a marker.
  */
 object AutoDecode {
+    /** How many of a message's first frames [copyMessages] compares with a lower bus. */
+    const val COPY_FRAMES = 200
+
     /**
      * What [community] DBCs (name, file) know about the messages in [store] that the user's DBCs ([known]) don't:
      * whole messages, or signals in bits the user's entry leaves free. A community message only counts when it fits
@@ -289,11 +295,28 @@ object AutoDecode {
         return typed * 20 >= p.size * 19
     }
 
+    /**
+     * The messages in [store] that copy the same id on a lower bus ([copies]: the party bus seen on 0 and 2, a comma's
+     * echo), which the lists hide unless asked. Sent frames are never copies.
+     */
+    fun copyMessages(store: FrameStore): Set<FrameStore.Message> {
+        val groups = store.messages.filter { !it.sent && it.data.isNotEmpty() }.groupBy { it.id }.values.filter { it.size > 1 }
+        val result = HashSet<FrameStore.Message>()
+        for (batch in Analysis.batches(store, groups)) {
+            val loaded = Analysis.payloads(store, batch.flatten())
+            for (group in batch) for (message in group) {
+                val mine = loaded.getValue(message.index)
+                if (mine.size > 0 && group.any { it.bus < message.bus && copies(mine, loaded.getValue(it.index)) }) result += message
+            }
+        }
+        return result
+    }
+
     /** True when nearly every one of the first frames of [mine] is also a frame of [other]. */
     private fun copies(mine: FrameStore.Payloads, other: FrameStore.Payloads): Boolean {
         if (mine.length != other.length) return false
         // the few frames of [mine] are hashed, with how often each occurs, and [other] is read once against them
-        val n = minOf(mine.size, 200)
+        val n = minOf(mine.size, COPY_FRAMES)
         val wanted = HashMap<java.nio.ByteBuffer, Int>(n * 2)
         for (k in 0 until n) wanted.merge(java.nio.ByteBuffer.wrap(mine.data, k * mine.length, mine.length).slice(), 1, Int::plus)
         var found = 0

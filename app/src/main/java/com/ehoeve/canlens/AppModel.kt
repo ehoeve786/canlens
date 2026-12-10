@@ -34,6 +34,8 @@ import com.ehoeve.canlens.core.FrameStore
 import com.ehoeve.canlens.core.LogReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -74,6 +76,30 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** A spoken test in the car; it records, so its markers land in the log as well. */
     val guided = GuidedTest(application, viewModelScope) { note -> addMarker(beginMarker(), note, remember = false) }
     val tx = TxState(application, store, viewModelScope, live, dbc)
+
+    /**
+     * Messages that copy the same id on a lower bus ([AutoDecode.copyMessages]): the Messages and Frames lists leave
+     * them out unless [showCopies]. Worked out off the main thread when the messages change (a new one, or one still
+     * short of the 200 frames compared), at most every [COPIES_EVERY_MS], and not while logs load.
+     */
+    var copies by mutableStateOf<Set<FrameStore.Message>>(emptySet()); private set
+    var showCopies by mutableStateOf(false)
+    /** [copies] as the lists hide them: none while [showCopies]. */
+    val hiddenCopies: Set<FrameStore.Message> get() = if (showCopies) emptySet() else copies
+
+    init {
+        viewModelScope.launch {
+            var seen: Pair<Array<FrameStore.Message>, Long>? = null
+            snapshotFlow { revision to busy }.collect { (_, loading) ->
+                val messages = store.messages
+                val key = messages to messages.sumOf { if (it.sent) 0L else minOf(it.count, AutoDecode.COPY_FRAMES.toLong()) }
+                if (loading || seen?.first === key.first && seen?.second == key.second) return@collect
+                seen = key
+                copies = withContext(Dispatchers.Default) { AutoDecode.copyMessages(store) }
+                delay(COPIES_EVERY_MS)
+            }
+        }
+    }
     /** Started at the end of construction, when everything it answers about exists, and only when turned on. */
     private val api = LocalApi(this, application, preferences)
     val session = SessionState(this, application, preferences)
@@ -661,6 +687,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 signals.capSharedStems(namedKeys)
+                signals.capBursts(namedKeys)
                 "$note named $named fields of ${events.size} events: check them on a plot before you add them"
             }.getOrElse {
                 // stopped because other data was opened: [reset] cleared everything this was about
@@ -815,16 +842,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             signal.valueNames = o.optJSONObject("values")?.let { v -> v.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to Fill.label(v.optString(k)) } }.filter { it.second.isNotEmpty() }.toMap() }.orEmpty()
             val mux = decoder?.multiplexor
             val few = Fill.few(p, signal, mux)
-            val thin = Fill.thin(p, signal, mux, store.firstTime, store.lastTime)
-            val cap = minOf(if (few) Fill.LOW else 1.0, if (thin != null) Fill.THIN else 1.0)
-            Suggestion(message, signal, o.optString("reason").take(200) + (if (few) " Rests on few frames." else "") + (thin?.let { " · $it" } ?: ""), Fill.confidence(o.optDouble("confidence", 0.5), cap), decoder?.name)
+            val thin = listOfNotNull(Fill.thin(p, signal, mux, store.firstTime, store.lastTime),
+                Fill.UNNAMED_ENUM.takeIf { signal.valueNames.isEmpty() && Fill.enumLike(p, signal, mux) })
+            val cap = minOf(if (few) Fill.LOW else 1.0, if (thin.isNotEmpty()) Fill.THIN else 1.0)
+            Suggestion(message, signal, o.optString("reason").take(200) + (if (few) " Rests on few frames." else "") + thin.joinToString("") { " · $it" }, Fill.confidence(o.optDouble("confidence", 0.5), cap), decoder?.name)
         }.let { found ->
             val stems = Fill.sharedStem(found.map { it.signal.name })
-            if (stems.isEmpty()) found
-            else found.map { s ->
-                if (s.signal.name !in stems) s
-                else s.sameNameCapped()
-            }
+            found.map { s -> if (s.signal.name in stems) s.sameNameCapped() else s }
+        }.let { found ->
+            // a burst (a shutdown, a wake-up) is looked for among these and Decode's fields, less those these replace
+            if (found.isEmpty()) return@let found
+            val others = signals.autoResults.filter { a -> a.message !== message || found.none { Fill.clash(it.signal, a.signal) } }
+            val bursts = signals.bursts(found + others)
+            found.mapIndexed { i, s -> bursts[i]?.let { s.thinCapped(it.note(store.firstTime)) } ?: s }
         }
     }
 
@@ -876,9 +906,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val moves = IntArray(requests.size)
         val told = Array(requests.size) { StringBuilder() }
         val signalFor = requests.map { it.third }
+        // how each moves: a field of a few states is marked, for the model to name each value
+        val steps = Array(requests.size) { Fill.Steps(signalFor[it].size) }
         fun v(signal: Signal, x: Float) = signal.valueNames[x.toLong()] ?: "%g".format(x)
         store.values(requests) { r, time, value ->
             val x = value.toFloat()
+            val signal = signalFor[r]
+            steps[r].add(Math.round((value - signal.offset) / signal.factor))
             if (count[r] == 0) first[r] = x
             else if (x != previous[r]) {
                 if (moves[r] < 12) told[r].append(", %.1f s -> %s".format(time / FrameStore.TICKS_PER_SECOND.toFloat(), v(signalFor[r], x)))
@@ -900,7 +934,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val (number, fields) = entry
                 val at = fields[0].at!!
                 append("\nEvent $number at %.2f s%s\nIts undocumented fields:\n".format(seconds(at), store.clock(at)?.let { " ($it)" }.orEmpty()))
-                fields.take(CLAUDE_FIELDS).forEachIndexed { k, f -> changes(PlotKey(f.message.bus, f.message.id, f.signal.name))?.let { append("  F${k + 1} $it\n") } }
+                fields.take(CLAUDE_FIELDS).forEachIndexed { k, f ->
+                    val key = PlotKey(f.message.bus, f.message.id, f.signal.name)
+                    val enum = index[key]?.let { steps[it] }?.takeIf { it.enum }?.let { " (enum, ${it.count} values: name each)" }.orEmpty()
+                    changes(key)?.let { append("  F${k + 1} $it$enum\n") }
+                }
                 append("Documented signals that changed within a second of it, and rarely otherwise:\n")
                 for ((k, _) in around[i]) changes(k)?.let { append("  ${k.signal} $it\n") }
             }
@@ -1105,6 +1143,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         /** Events asked about in one request, and fields shown of each: the model's answer has to fit. */
         private const val CLAUDE_BATCH = 8
         private const val CLAUDE_FIELDS = 20
+        /** How often [copies] is worked out at most. */
+        private const val COPIES_EVERY_MS = 3_000L
         /** Filling in a message's bits: the window around a change, how many changes are checked, signals and markers listed. */
         private val FILL_SPAN = (FrameStore.TICKS_PER_SECOND / 4).toInt()
         private const val FILL_MOMENTS = 200

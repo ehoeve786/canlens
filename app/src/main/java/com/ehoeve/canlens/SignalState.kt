@@ -365,9 +365,12 @@ class SignalState(
         }
         val merged = parts.filter { it !== s }.toSet()
         val mux = selectorFor(s.message)
-        val reason = Fill.thin(store.payloads(s.message), signal, mux, store.firstTime, store.lastTime)
-        val confidence = Fill.confidence(NAMED, if (reason != null) Fill.THIN else 1.0)
-        autoResults = autoResults.filter { it !in merged }.map { if (it === s) it.copy(signal, it.evidence + (reason?.let { r -> " · $r" } ?: ""), confidence) else it }
+        val p = store.payloads(s.message)
+        // a field of a few states is only half named without a name for each
+        val reasons = listOfNotNull(Fill.thin(p, signal, mux, store.firstTime, store.lastTime),
+            Fill.UNNAMED_ENUM.takeIf { signal.valueNames.isEmpty() && Fill.enumLike(p, signal, mux) })
+        val confidence = Fill.confidence(NAMED, if (reasons.isNotEmpty()) Fill.THIN else 1.0)
+        autoResults = autoResults.filter { it !in merged }.map { if (it === s) it.copy(signal, it.evidence + reasons.joinToString("") { r -> " · $r" }, confidence) else it }
         return key(s.copy(signal, "", confidence))
     }
 
@@ -387,6 +390,22 @@ class SignalState(
             if (s !in down) s
             else s.sameNameCapped()
         }
+    }
+
+    /** [Fill.bursts] of [fields] (message, signal, its message's selector), in the same order. */
+    fun bursts(fields: List<Suggestion>): List<Fill.Burst?> = Fill.bursts(store, fields.map { Triple(it.message, it.signal, selectorFor(it.message)) })
+
+    /**
+     * Lowers the confidence of newly named fields in [keys] that changed only in a burst with others ([Fill.bursts], a
+     * shutdown or a wake-up), looked for among all of Decode's fields, off the main thread.
+     */
+    suspend fun capBursts(keys: Set<String>) {
+        if (keys.isEmpty()) return
+        val asked = generation
+        val fields = autoResults
+        val found = withContext(Dispatchers.Default) { fields.zip(bursts(fields)).mapNotNull { (s, b) -> b?.let { key(s) to it } }.toMap() }
+        if (asked != generation || found.isEmpty()) return
+        autoResults = autoResults.map { s -> found[key(s)]?.takeIf { key(s) in keys }?.let { s.thinCapped(it.note(store.firstTime)) } ?: s }
     }
 
     /** Gives [old] another [signal] (a name, value names), as the user or the assistant chose: listed with the named ones. */
