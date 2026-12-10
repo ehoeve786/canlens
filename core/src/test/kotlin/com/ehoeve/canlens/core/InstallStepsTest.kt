@@ -110,4 +110,37 @@ class InstallStepsTest {
         assertNull(InstallSteps.bytesLine("B 10 5"))
         assertNull(InstallSteps.bytesLine("B x 5"))
     }
+
+    @Test
+    fun theUploadLineSaysHowMuchAndHowLong() {
+        steps.start(Step.UPLOAD, "Sending 694 KiB")
+        now += 300
+        // dashkitd's first report: after the first 16 KiB, so the time counts from the step's start
+        steps.uploaded(16_384, 710_656)
+        now += 5_500
+        steps.uploaded(710_656, 710_656)
+        assertEquals("Uploaded 694 KiB in 5.8 s", steps.snapshot().rows[Step.UPLOAD.ordinal].detail)
+    }
+
+    @Test
+    fun theInstallInOneLine() {
+        assertNull("not ended yet", steps.snapshot().summary("0.3.2"))
+        steps.commit("79567d3")
+        steps.done(Step.STAYS, "Confirmed valid")
+        assertEquals("Installed 0.3.2 (79567d3) · confirmed valid", steps.snapshot().summary("0.3.2"))
+        assertEquals("the version is the commit: said once", "Installed 79567d3 · confirmed valid", steps.snapshot().summary("79567d3"))
+
+        val kept = InstallSteps { now }.apply { done(Step.STAYS, "Kept running") }
+        assertEquals("Installed 0.3.2 · kept running", kept.snapshot().summary("0.3.2"))
+        val failed = InstallSteps { now }.apply { fail(Step.BUILD, "It runs Dec  3 2026 22:46:48", oldFirmware = true) }
+        assertEquals("New build reported failed · the old firmware still runs", failed.snapshot().summary("0.3.2"))
+    }
+
+    @Test
+    fun theCommitComesFromTheVLine() {
+        assertEquals("79567d3", EspImage.commitOf("Dec 10 2026 03:46:55 79567d3"))
+        assertEquals("79567d3-dirty", EspImage.commitOf("Dec 10 2026 03:46:55 79567d3-dirty, 12 ms ago"))
+        assertNull(EspImage.commitOf("Dec 10 2026 03:46:55,0.3.2"))
+        assertNull(EspImage.commitOf("Dec 10 2026 03:46:55"))
+    }
 }

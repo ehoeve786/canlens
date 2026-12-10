@@ -92,7 +92,7 @@ class InstallService : Service() {
                 val failed = snapshot.failed
                 builder.setAutoCancel(true)
                     .setContentTitle(if (failed == null) "DashKit firmware installed" else "DashKit firmware not installed")
-                    .setContentText(if (failed == null) "Runs ${firmware?.build.orEmpty()}" else "${failed.title}: ${snapshot.rows[failed.ordinal].detail}")
+                    .setContentText(if (failed == null) snapshot.summary(firmware?.version.orEmpty()) else "${failed.title}: ${snapshot.rows[failed.ordinal].detail}")
             }
             return builder.build()
         }
