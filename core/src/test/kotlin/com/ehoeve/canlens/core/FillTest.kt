@@ -132,7 +132,7 @@ class FillTest {
             store.frame(i * 100_000L + id, 0, id, byteArrayOf(value.toByte()), 0, 1)
         }
         val fields = store.messages.map { Triple(it, le(0, 8), null) }
-        val found = Fill.bursts(store, fields)
+        val found = Fill.bursts(Fill.changeSpans(store, fields))
         for (k in 0 until 5) assertEquals(4, found[k]?.others)
         assertNull(found[5])
         // a capped suggestion keeps its evidence and notes the burst once
@@ -157,6 +157,14 @@ class FillTest {
         assertFalse(Fill.enumLike(of(*IntArray(60) { (it * 37) and 63 }), le(0, 6), null))
         // a signed number around 0 steps by one through the wrap
         assertFalse(Fill.enumLike(of(0, 255, 254, 255, 0, 1, 2, 1, 0), le(0, 8), null))
+        // the caveats a name gets: an unnamed enum, and nothing once its values have names
+        val values = intArrayOf(1, 1, 4, 4, 1, 2, 3, 4, 4, 1)
+        val gear = FrameStore.Payloads(IntArray(values.size) { it * 1000 }, ByteArray(values.size) { values[it].toByte() }, 1, values.size)
+        assertEquals(listOf(Fill.UNNAMED_ENUM), Fill.caveats(gear, le(0, 3), null, 0, 9000))
+        assertTrue(Fill.caveats(gear, le(0, 3).also { it.valueNames = mapOf(1L to "P", 2L to "R", 3L to "N", 4L to "D") }, null, 0, 9000).isEmpty())
+        // thin as well: changed once
+        val once = FrameStore.Payloads(IntArray(4) { it * 3000 }, byteArrayOf(0, 0, 1, 1), 1, 4)
+        assertEquals(listOf("changed only once"), Fill.caveats(once, le(0, 1), null, 0, 9000))
         // fed one value at a time, as the events report reads them
         val steps = Fill.Steps(3)
         for (v in listOf(1, 4, 1, 2, 4)) steps.add(v.toLong())

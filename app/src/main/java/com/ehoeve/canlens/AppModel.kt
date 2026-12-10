@@ -78,9 +78,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val tx = TxState(application, store, viewModelScope, live, dbc)
 
     /**
-     * Messages that copy the same id on a lower bus ([AutoDecode.copyMessages]): the Messages and Frames lists leave
-     * them out unless [showCopies]. Worked out off the main thread when the messages change (a new one, or one still
-     * short of the 200 frames compared), at most every [COPIES_EVERY_MS], and not while logs load.
+     * Messages that copy the same id on a lower bus ([AutoDecode.decideCopies]): the Messages and Frames lists leave
+     * them out unless [showCopies]. Each is decided once, off the main thread, at most every [COPIES_EVERY_MS], and not
+     * while logs load; the verdicts go when other data is opened.
      */
     var copies by mutableStateOf<Set<FrameStore.Message>>(emptySet()); private set
     var showCopies by mutableStateOf(false)
@@ -89,13 +89,24 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            var seen: Pair<Array<FrameStore.Message>, Long>? = null
+            // only this coroutine touches them; the work runs while it waits
+            val verdicts = HashMap<FrameStore.Message, Boolean>()
+            var owner = store.owner
+            var loaded = false
+            var messages: Array<FrameStore.Message>? = null
+            var settled = false
             snapshotFlow { revision to busy }.collect { (_, loading) ->
-                val messages = store.messages
-                val key = messages to messages.sumOf { if (it.sent) 0L else minOf(it.count, AutoDecode.COPY_FRAMES.toLong()) }
-                if (loading || seen?.first === key.first && seen?.second == key.second) return@collect
-                seen = key
-                copies = withContext(Dispatchers.Default) { AutoDecode.copyMessages(store) }
+                if (loading) { loaded = true; return@collect }
+                // other data (a log opened or merged, a stream started): decided again
+                if (loaded || owner != store.owner) { verdicts.clear(); owner = store.owner; loaded = false; settled = false }
+                val now = store.messages
+                if (settled && now === messages) return@collect
+                messages = now
+                val whole = live.source == LiveSource.NONE
+                copies = withContext(Dispatchers.Default) {
+                    settled = AutoDecode.decideCopies(store, verdicts, whole)
+                    verdicts.filterValues { it }.keys
+                }
                 delay(COPIES_EVERY_MS)
             }
         }
@@ -722,7 +733,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 val answers = JSONArray(array).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
                 // other data was opened meanwhile: the answer is about frames that are gone
                 if (store.messages.getOrNull(message.index) !== message) return@runCatching ""
-                val fits = withContext(Dispatchers.Default) { fits(message, answers, p) }
+                // read here, on the main thread: Decode's fields, with their spans, for bursts
+                val selector = signals.selectorFor(message)
+                val decoded = signals.spanned()
+                val fits = withContext(Dispatchers.Default) { fits(message, answers, p, selector, decoded) }
                 claudeFits = claudeFits.filter { it.message !== message } + fits
                 if (fits.isEmpty()) "$note could tell no field" else "$note proposes ${fits.size} fields: check them on a plot, tick the ones to add"
             }.getOrElse { "Naming: ${it.message ?: it.javaClass.simpleName}" }
@@ -821,9 +835,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /**
      * The model's [answers] as suggestions for [message]: inside the payload (either byte order), clear of the DBC's fields and of
      * each other on every page they share, unique DBC names; low confidence where they rest on few frames or flips,
-     * or changed only once or only at the start or end of the log.
+     * or changed only once or only at the start or end of the log, or only in a burst among [decoded] (Decode's fields
+     * and their spans); [selector] is the message's ([SignalState.selectorFor]).
      */
-    private fun fits(message: FrameStore.Message, answers: List<JSONObject>, p: FrameStore.Payloads): List<Suggestion> {
+    private fun fits(message: FrameStore.Message, answers: List<JSONObject>, p: FrameStore.Payloads, selector: Signal?, decoded: List<Pair<Suggestion, IntArray?>>): List<Suggestion> {
         val decoder = dbc.decoder(message.bus, message.id)
         val placed = decoder?.signals.orEmpty().toMutableList()
         val names = placed.mapTo(HashSet()) { it.name }
@@ -842,8 +857,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             signal.valueNames = o.optJSONObject("values")?.let { v -> v.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { it to Fill.label(v.optString(k)) } }.filter { it.second.isNotEmpty() }.toMap() }.orEmpty()
             val mux = decoder?.multiplexor
             val few = Fill.few(p, signal, mux)
-            val thin = listOfNotNull(Fill.thin(p, signal, mux, store.firstTime, store.lastTime),
-                Fill.UNNAMED_ENUM.takeIf { signal.valueNames.isEmpty() && Fill.enumLike(p, signal, mux) })
+            val thin = Fill.caveats(p, signal, mux, store.firstTime, store.lastTime)
             val cap = minOf(if (few) Fill.LOW else 1.0, if (thin.isNotEmpty()) Fill.THIN else 1.0)
             Suggestion(message, signal, o.optString("reason").take(200) + (if (few) " Rests on few frames." else "") + thin.joinToString("") { " · $it" }, Fill.confidence(o.optDouble("confidence", 0.5), cap), decoder?.name)
         }.let { found ->
@@ -852,8 +866,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }.let { found ->
             // a burst (a shutdown, a wake-up) is looked for among these and Decode's fields, less those these replace
             if (found.isEmpty()) return@let found
-            val others = signals.autoResults.filter { a -> a.message !== message || found.none { Fill.clash(it.signal, a.signal) } }
-            val bursts = signals.bursts(found + others)
+            val others = decoded.filter { (a, _) -> a.message !== message || found.none { Fill.clash(it.signal, a.signal) } }.map { it.second }
+            val mine = found.map { s -> if (selector == null || selector.fits(p.length)) Fill.changeSpan(p, s.signal, selector) else null }
+            val bursts = Fill.bursts(mine + others)
             found.mapIndexed { i, s -> bursts[i]?.let { s.thinCapped(it.note(store.firstTime)) } ?: s }
         }
     }
@@ -888,17 +903,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val around = changedAround(IntArray(timed.size) { timed[it].value[0].at!! }, second).map { it.take(15) }
         // every signal the report shows, read in one pass: its value at the start and every change (12 told, all counted)
         val keys = LinkedHashSet<PlotKey>()
+        val fieldKeys = HashSet<PlotKey>()
         for ((i, entry) in timed.withIndex()) {
-            for (f in entry.value.take(CLAUDE_FIELDS)) keys += PlotKey(f.message.bus, f.message.id, f.signal.name)
+            for (f in entry.value.take(CLAUDE_FIELDS)) PlotKey(f.message.bus, f.message.id, f.signal.name).let { keys += it; fieldKeys += it }
             for ((k, _) in around[i]) keys += k
         }
         val requests = ArrayList<Triple<FrameStore.Message, DbcMessage, Signal>>()
         val index = HashMap<PlotKey, Int>()
+        // how each undocumented field moves: one of a few states is marked, for the model to name each value
+        val steps = ArrayList<Fill.Steps?>()
         for (key in keys) {
             val (decoder, signal) = signalOf(key) ?: continue
             val message = messageOf(key) ?: continue
             index[key] = requests.size
             requests += Triple(message, decoder, signal)
+            steps += if (key in fieldKeys) Fill.Steps(signal.size) else null
         }
         val count = IntArray(requests.size)
         val first = FloatArray(requests.size)
@@ -906,13 +925,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val moves = IntArray(requests.size)
         val told = Array(requests.size) { StringBuilder() }
         val signalFor = requests.map { it.third }
-        // how each moves: a field of a few states is marked, for the model to name each value
-        val steps = Array(requests.size) { Fill.Steps(signalFor[it].size) }
         fun v(signal: Signal, x: Float) = signal.valueNames[x.toLong()] ?: "%g".format(x)
         store.values(requests) { r, time, value ->
             val x = value.toFloat()
-            val signal = signalFor[r]
-            steps[r].add(Math.round((value - signal.offset) / signal.factor))
+            steps[r]?.let { val signal = signalFor[r]; it.add(Math.round((value - signal.offset) / signal.factor)) }
             if (count[r] == 0) first[r] = x
             else if (x != previous[r]) {
                 if (moves[r] < 12) told[r].append(", %.1f s -> %s".format(time / FrameStore.TICKS_PER_SECOND.toFloat(), v(signalFor[r], x)))

@@ -2,6 +2,7 @@ package com.ehoeve.canlens.core
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -118,6 +119,14 @@ class AutoDecodeTest {
         val small = Analysis.batches(store, groups, budget = 1)
         assertEquals(groups, small.map { it.single() })
         for (batch in small) same(Analysis.payloads(store, batch.flatten()), batch.flatten())
+        // a limit keeps each message's first frames
+        val limited = Analysis.payloads(store, messages, limit = 5)
+        for (message in messages) {
+            val each = store.payloads(message)
+            val first = limited.getValue(message.index)
+            assertEquals(minOf(5, each.size), first.size)
+            assertArrayEquals(each.times.copyOf(first.size), first.times.copyOf(first.size))
+        }
     }
 
     @Test fun onlyTrueIsoTpIsSkippedAsDiagnostic() {
@@ -265,8 +274,18 @@ class AutoDecodeTest {
             store.frame(i * 10_000L + 3, 0, 0x200, byteArrayOf(i.toByte()), 0, 1)
             store.frame(i * 10_000L + 4, 1, 0x200, byteArrayOf((i + 1).toByte(), 1), 0, 2)    // another message with the id
         }
-        val copies = AutoDecode.copyMessages(store)
+        // during a stream nothing is decided until the frames compared are there
+        val early = HashMap<FrameStore.Message, Boolean>()
+        val partial = FrameStore().apply { for (i in 0 until 10) { frame(i * 10L, 0, 0x100, byteArrayOf(1), 0, 1); frame(i * 10L + 1, 2, 0x100, byteArrayOf(1), 0, 1) } }
+        assertFalse(AutoDecode.decideCopies(partial, early, whole = false))
+        assertEquals(listOf(false), early.values.toList())                                       // bus 0 is never a copy
+        val verdicts = HashMap<FrameStore.Message, Boolean>()
+        assertTrue(AutoDecode.decideCopies(store, verdicts, whole = false))
+        assertEquals(store.messages.size, verdicts.size)
+        val copies = verdicts.filterValues { it }.keys
         assertEquals(listOf(2 to 0x100), copies.map { it.bus to it.id })
+        // a log decides at once, the same way
+        assertEquals(verdicts, HashMap<FrameStore.Message, Boolean>().also { AutoDecode.decideCopies(store, it, whole = true) })
         // the frames table's filter leaves them out, as a term of its own
         val hiding = Filter.hiding(null, copies, "copies hidden")!!
         assertEquals(listOf("copies hidden"), hiding.terms)

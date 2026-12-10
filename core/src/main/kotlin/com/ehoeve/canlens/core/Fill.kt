@@ -120,8 +120,17 @@ object Fill {
     }
 
     /** The first and last change of [signal] in [p] (store ticks), or null when it never changed. Muxed signals count only their page. */
-    fun changeSpan(p: FrameStore.Payloads, signal: Signal, multiplexor: Signal?): IntArray? =
-        changeTimes(p, signal, multiplexor).takeIf { it.isNotEmpty() }?.let { intArrayOf(it.first(), it.last()) }
+    fun changeSpan(p: FrameStore.Payloads, signal: Signal, multiplexor: Signal?): IntArray? {
+        var span: IntArray? = null
+        var previous = 0L
+        var seen = false
+        eachValue(p, signal, multiplexor) { k, raw ->
+            if (seen && raw != previous) { val t = p.times[k]; val s = span; if (s == null) span = intArrayOf(t, t) else s[1] = t }
+            previous = raw
+            seen = true
+        }
+        return span
+    }
 
     /**
      * For each field's [changeSpan] (null: it never changed), its [Burst] or null: a shutdown or wake-up, where many
@@ -152,8 +161,8 @@ object Fill {
         return result.asList()
     }
 
-    /** [bursts] of [fields] (message, signal, its message's multiplexor) in [store], their frames read a batch of messages at a time. */
-    fun bursts(store: FrameStore, fields: List<Triple<FrameStore.Message, Signal, Signal?>>): List<Burst?> {
+    /** [changeSpan] of each of [fields] (message, signal, its message's multiplexor) in [store], their frames read a batch of messages at a time. */
+    fun changeSpans(store: FrameStore, fields: List<Triple<FrameStore.Message, Signal, Signal?>>): List<IntArray?> {
         val spans = arrayOfNulls<IntArray>(fields.size)
         val byMessage = fields.indices.groupBy { fields[it].first }
         for (batch in Analysis.batches(store, byMessage.keys.map { listOf(it) })) {
@@ -166,8 +175,15 @@ object Fill {
                 }
             }
         }
-        return bursts(spans.asList())
+        return spans.asList()
     }
+
+    /**
+     * Why a name of [signal] is at most [THIN], from its frames [p]: [thin], and an enum ([enumLike]) without value names.
+     * [first] and [last] are the store's first and last times.
+     */
+    fun caveats(p: FrameStore.Payloads, signal: Signal, multiplexor: Signal?, first: Int, last: Int): List<String> =
+        listOfNotNull(thin(p, signal, multiplexor, first, last), UNNAMED_ENUM.takeIf { signal.valueNames.isEmpty() && enumLike(p, signal, multiplexor) })
 
     /**
      * Steps of a field's raw values, one at a time ([add]): whether it is an enum, a field of [size] bits (2 to 32) that
@@ -176,7 +192,9 @@ object Fill {
      */
     class Steps(private val size: Int) {
         private val mask = if (size >= 64) -1L else (1L shl size) - 1
-        private val values = HashSet<Long>()
+        // at most one more than an enum takes: then it is none
+        private val values = LongArray(ENUM_VALUES.last + 1)
+        private var distinct = 0
         private val deltas = HashMap<Long, Int>()
         private var last = 0L
         private var seen = false
@@ -185,8 +203,8 @@ object Fill {
 
         fun add(raw: Long) {
             val v = raw and mask
-            if (values.size <= ENUM_VALUES.last) values += v
-            if (seen && v != last && values.size <= ENUM_VALUES.last) {
+            if (distinct <= ENUM_VALUES.last && !has(v)) values[distinct++] = v
+            if (seen && v != last && distinct <= ENUM_VALUES.last) {
                 changes++
                 val up = (v - last) and mask
                 deltas.merge(up, 1, Int::plus)
@@ -196,9 +214,11 @@ object Fill {
             seen = true
         }
 
-        val enum: Boolean get() = size in 2..32 && values.size in ENUM_VALUES && changes >= 2 && jumps * 4 >= changes &&
+        private fun has(v: Long): Boolean { for (i in 0 until distinct) if (values[i] == v) return true; return false }
+
+        val enum: Boolean get() = size in 2..32 && distinct in ENUM_VALUES && changes >= 2 && jumps * 4 >= changes &&
             (deltas.values.maxOrNull() ?: 0) * 10 < changes * 9
-        val count: Int get() = values.size
+        val count: Int get() = distinct
     }
 
     /** Whether [signal] is an enum in [p] ([Steps]). Muxed signals count only their page. */
