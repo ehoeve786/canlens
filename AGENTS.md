@@ -42,6 +42,8 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 ├── gradle/
 │   ├── libs.versions.toml             # version catalog
 │   └── wrapper/                       # gradle-wrapper.jar + properties
+├── tools/
+│   └── charge.py                      # charging analysis of a comma recording (pack, BMS limits, temps, heater); Python 3
 ├── .github/workflows/
 │   └── build.yml                      # :core:test, release APK, lint, emulator tests; publish canlens.apk on main
 │
@@ -174,9 +176,10 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `app/.../SecretStore.kt` | API keys encrypted with Android Keystore; left out of backup/transfer. |
 | `app/.../DbcState.kt` | Loaded DBC files, undo, export. |
 | `core/src/test/.../` | `CoreTest`, `FillTest`, `NamingTest`, `StoreTest`, `AutoDecodeTest`, `ApiAccessTest`, `ApiLogPathTest`, `SignalLayoutTest`, `MessageShareTest`, `LinkLogTest`, `ReconnectTest`, `EspImageTest`, `InstallStepsTest`, `FirmwareLogTest`, `UploadTest`, `UploadRouteTest`. |
-| `core/.../Upload.kt` | Recordings upload: `RecordingUpload.wanted`, `verified` (name, size, `sha256` digest), `stale` (30 min), `FILE_ATTEMPTS`, `skippedStatus`; `GitHubReleases` (REST, `requirePrivate`); `RecordingUploader` (one pass: size and pending, re-hash, busy re-check, then delete; date and generation are not a change). |
+| `core/.../Upload.kt` | Recordings upload: `RecordingUpload.wanted` (a name GitHub keeps as is: letters, digits, `._-`, starting and ending with a letter or digit), `verified` (name, size, `sha256` digest), `stale` (30 min), `FILE_ATTEMPTS`, `skippedStatus`; `GitHubReleases` (REST, `requirePrivate`); `RecordingUploader` (one pass: size and pending, re-hash, busy re-check, then delete; date and generation are not a change). |
 | `core/.../UploadRoute.kt` | Which network an upload may use. Default is unmetered Wi-Fi. Cellular allowed: a VPN if one is up, else validated unmetered Wi-Fi, else the job's validated non-roaming network. A null job network does not upload. |
 | `app/.../Uploads.kt` | `Uploads` (schedule, open files, stream pause, status, persisted 422 counts; the cellular switch reschedules the job), `MediaStoreFiles` (size from the fd, date and generation by column name; delete refuses only a new size or pending), `UploadJob`. |
+| `tools/charge.py` | Charging analysis of a comma recording, per time bin: 0x132 pack V/A/kW, 0x292 SoC and capability, 0x212, 0x312 (mux), 0x332, 0x3A1 heater, 0x472 limit target and modes; then 0x472 mode changes and raw 0x27D / 0x29D / 0x472. Layouts: `HANDOFF.md` › *Charging-limit findings*. Not part of the app or CI. |
 | `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; `emulator`: `:app:connectedDebugAndroidTest` on an API 34 `aosp_atd` x86_64 emulator (KVM, AVD snapshot cached by `actions/cache`; report, results and logcat as the `emulator-tests` artifact); on `main`, publish `canlens.apk` to the `latest` release (`versionCode` = run number). |
 
 Community DBC URLs (in `SignalState.COMMUNITY`): opendbc `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, joshwardell `Model3CAN.dbc`.
@@ -190,6 +193,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 | next | `HANDOFF.md`: the first comma install done, devices, analysis tooling (the charging script, not in git), related repos. Docs only. |
 | [#69](https://github.com/ehoeve786/canlens/pull/69) | `HANDOFF.md`: on-device run 1 continued (DashKit USB recording, cellular upload). Docs only. |
 | [#68](https://github.com/ehoeve786/canlens/pull/68) | `HANDOFF.md`: #67 merged, build 445 on the phone, on-device run 1. Docs only. |
+| (this PR) | `tools/charge.py` (charging analysis, checked against the 2026-12-06 release values). Upload review leftovers: names GitHub would rename (leading/trailing dot) are not uploaded; `validRepo` refuses `.` / `..`; API replies capped at 8 MiB (`readCapped`); a device log whose MediaStore entry could not be made no longer stays in the busy set. Declined with reasons in `HANDOFF.md` TODO 12. |
 | [#67](https://github.com/ehoeve786/canlens/pull/67) | Emulator tests in CI (`emulator` job, `app/src/androidTest`): launch and rotation, *Read the screen* gone (no `CAMERA`), a candump fixture through Messages › Message › Decode everything's report, the real `Recorder` (split, zstd, pending, device log), and the upload queue against a fake GitHub with the real `MediaStoreFiles` (verified delete, digest mismatch kept, pending/busy left, public repo refused, 422 tried 3 times, job network rule). `Recorder` takes `maxFileBytes` (tests use 256 KiB); `Uploads.jobInfo` is internal. Stale lint-baseline comment in `build.yml` fixed. |
 | [#65](https://github.com/ehoeve786/canlens/pull/65) | One lookup for a plot key and one for a paged message's selector (`AppModel.signalOf` / `messageOf`, `SignalState.selectorFor`): the Plots tab, the Message tab's plots, signal export, the correlation search and the local API read a key the same way (DBC first, then a plotted or suggested one). Fixes: export used a plotted suggestion's old layout after it was saved; the Message tab and correlation search ignored suggestions; an event's paged fields were plotted from every page. |
 | [#64](https://github.com/ehoeve786/canlens/pull/64) | Speed, no change in results: all plotted signals (Plots tab, Message tab plots, signal export) read in one pass (`FrameStore.series(requests)`); a series pass stops at the next chunk once its result is no longer wanted (`stop`, from the coroutine); the three community DBCs download at once; the session file is read off the main thread at startup (saving still waits for it). |
