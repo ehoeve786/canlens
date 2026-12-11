@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-11 ≈04:10 Z.
+Last updated: 2026-12-11 ≈22:26 Z (archived sessions' #6, #7, #15 and TODO 14).
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `f1d02d0` (#81). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -60,7 +60,7 @@ Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who
 | #31 | 2026-12-02 19:04 Z | `6ab804c` | `/layout` `signed=-` is signed and `signed=+` is unsigned, matching DBC `@1-` / `@1+`. |
 | #30 | 2026-12-02 18:56 Z | `ba60850` | Local API `/layout` to change a loaded signal's start bit, length, byte order, sign, factor, offset. |
 
-The rest of #22–#33 is in `AGENTS.md`.
+The rest of #22–#33, and the earlier #6, #7 and #15 (2026-11-28/29: payloads off the heap, variable DLC, decode speed), are in `AGENTS.md`.
 
 ### Current state
 
@@ -286,6 +286,8 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
    - Copies: messages copying a lower bus of the same recording (over the same stretch of time, so a bus that wakes later counts; a merged log is never a copy of the open one) are hidden in Messages, Frames and *Save frames* behind *Show copies (N)* (`AutoDecode.isCopy` / `decideCopies`, `Filter.hiding`; tests `copiesOfALowerBusAreFound`, `aBusThatWakesLaterIsComparedOverTheSameTime`, `aMergedRecordingIsNoCopyOfTheOpenOne`).
 12. ~~**Upload review low findings**~~ **Done 2026-12-10** (2026-12-08 review). Fixed: **leading-dot names** (GitHub renames a leading or trailing dot, so the check after the upload never matched; `SAFE_NAME` now starts and ends with a letter or digit); **busy leak** (a device log whose `create()` failed stayed in the busy set; `Recorder.openLog` now takes it off); **response size** (API replies read through `readCapped`, at most 8 MiB, else an IOException and a retry); **`owner/..`** (`validRepo` refuses `.` and `..` as the repository name). Declined: **dedup suffix** (MediaStore's `name (1).log.zst` is not uploaded; the recorder's names are unique per second and the emulator test checks that, so only a hand-made copy hits it, and it stays visible in Files); **`VALIDATED` on Wi-Fi only** (kept as before #56 on purpose: a captive portal costs one failed pass and backoff, while requiring it would hold uploads on home networks Android can't validate); **`MAX_PAGES`** (20 pages = 2,000 items; a release holds at most 1,000 assets and the logs repo has a handful of releases).
 13. ~~**Commit the charging script as `tools/charge.py`**~~ **Done 2026-12-10:** rewritten from the layouts in *Charging-limit findings* (the scratchpad copy was gone). On `can-log-comma-2026-12-06-192735` it gives mode 6→7 at 19:32:15 MST and user mode 2→0 at 19:32:16, minPack 35.0 °C, maxPack 44.8 °C, heat-cell target 39.25 °C, regTarget 204.5 A against pack −204.9 A, SoC 54→65 %. Listed in `AGENTS.md`.
+14. **Delete the #15 benchmark leftovers** (raised 2026-11-29 ≈17:05 Z; waiting on the owner's go-ahead). On the phone `/data/local/tmp/canlens-bench` (≈215 MB, not checked since 2026-11-29: PocketPilot's `adb.query` can't list it), and on the owner's PC `%TEMP%\canlens-decode` (374 MB on 2026-12-11: a recording copy and the benchmark tools).
+   - Done when: both folders are gone.
 
 ### Decisions waiting on a date or a moment
 
