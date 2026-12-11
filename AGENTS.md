@@ -199,6 +199,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| 2026-12-11 charging log | `HANDOFF.md` › *Charging-limit findings*: the 2026-12-10 session (no mode 13, mode 6 with user mode 1, a station limit 19:31–19:40 MST, mode 4 → 7 at 100 %), 0x212 as the station's offer, 0x27D not constant. Docs only. |
 | 2026-12-11 docs audit | `AGENTS.md` / `HANDOFF.md` checked against `f1d02d0`: history sorted, #70 added, stale shas, devices, dashkitd, branch and on-device notes fixed. Docs only. |
 | [#81](https://github.com/ehoeve786/canlens/pull/81) | `HANDOFF.md`: dashkitd reader timing result (gaps ≤ 124 ms, not the cause); the DashKit's USB write drops come from two firmware writers colliding on the USB driver's lock (fix held by DashPilot). Docs only. |
 | [#80](https://github.com/ehoeve786/canlens/pull/80) | `HANDOFF.md`: dashkitd with the reader's timing log deployed on the comma (18:41 Z), USB write drops item. Docs only. |

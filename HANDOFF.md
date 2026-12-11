@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-11 ≈04:00 Z.
+Last updated: 2026-12-11 ≈04:10 Z.
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `f1d02d0` (#81). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -175,7 +175,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
   - Neither DBC has a value table for these two enums.
   - `BMS_vehicleChargeDcCurrentLimit` stays at 452–453.5 A: not the limiter.
 - **Not limiters:**
-  - 0x212 `BMS_chgPowerAvailable` (39|12 ×0.125) is the dash's "259 kW" and stays constant. The joshwardell layout (40|11) reads half of that.
+  - 0x212 `BMS_chgPowerAvailable` (39|12 ×0.125) is the dash's "259 kW" and stays constant. On 2026-12-10 it read 67.3–68.7 kW for the whole charge while pack power peaked at 61.7 kW (≈0.91×): it looks like the station's offered power, not a car limit (not confirmed). The joshwardell layout (40|11) reads half of that.
   - 0x292 `BMS_instantChargePowerCapability` (48|16 ×0.05) settles at about 168 kW.
 - **0x312 BMS_thermalStatus** is multiplexed on this car (mux = bits 0|2). The flat layouts in both public DBCs decode it wrongly. Layout from DashPilot's `tesla_legacy_model_y_vehicle.dbc`:
   - Page 0:
@@ -199,7 +199,7 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
   - Ramping 3.0 → 2.0 kW across the release, without stopping at it.
   - 0 W in the taper.
 - **0x27D is two different messages** (corrected 2026-12-10; the earlier note "identical on all four buses" was wrong). Survey of the three charging recordings, the 2026-12-09 07:34 drive and the 2026-12-09 16:02 DashKit-on-phone recording:
-  - **Vehicle bus (`can1`): 8 bytes, 10 Hz, a car frame.** One constant payload per Supercharger session (`F20A0020B2CCCAAB` at 19:13 and 19:40, `EC0A0020B2CCB2AB` at 19:27), all zeros when not charging (2026-12-09 drive and parked). It is also on the DashKit's own bus 1 in the 16:02 recording, when the DashKit was on the phone and not on the comma, and the DashKit reported "Sent 0", so neither dashkitd nor the DashKit injects it. Likely the charge port's DC limits, set once per session; the "nonsense" decode was a wrong layout, not an injected frame. Layout still unknown.
+  - **Vehicle bus (`can1`): 8 bytes, 10 Hz, a car frame.** Not constant during a charge on 2026-12-10 (189 / 779 / 211 distinct payloads in the three charging files, 1 in the parked file after), so "one constant payload per session" below holds only for the 12-06 sessions. Earlier note: one constant payload per Supercharger session (`F20A0020B2CCCAAB` at 19:13 and 19:40, `EC0A0020B2CCB2AB` at 19:27), all zeros when not charging (2026-12-09 drive and parked). It is also on the DashKit's own bus 1 in the 16:02 recording, when the DashKit was on the phone and not on the comma, and the DashKit reported "Sent 0", so neither dashkitd nor the DashKit injects it. Likely the charge port's DC limits, set once per session; the "nonsense" decode was a wrong layout, not an injected frame. Layout still unknown.
   - **Party/chassis buses (`can0`, `can2`, DashKit `can3`): 3 bytes, 10 Hz, another message.** Byte 1 is a 4-bit counter and byte 2 = byte 0 + byte 1 + 0x7F. On 2026-12-09 the autopilot side (`can2`, `can3`) carried `00 cc …`, while the comma's panda **sent** `01 cc …` on bus 0 (bus 128 in the recording = sent by the comma: 3,059 frames, 10 Hz). So the comma rewrites or sends it toward the car. Which code on the comma does that (openpilot's Tesla port or the owner's changes) is not checked.
 - **0x29D `CP_dcChargeStatus` (checked 2026-12-10, TODO 6):** the car sends 5 bytes; joshwardell's `Model3CAN.dbc` says 4, so CANLens's community check never offers it (it skips a message whose length differs).
   - `CP_evseOutputDcVoltage` (16|13 ×0.0732422 V) is right: within 0.02 % (p95 0.06 %) of pack voltage (0x132) in `can-log-comma-2026-12-06-192735` and `-2026-12-09-035811`.
@@ -219,6 +219,10 @@ printf 1 > /data/params/.DoReboot.tmp && mv /data/params/.DoReboot.tmp /data/par
     | 4 | 99.4–100 % (12-09 04:52–04:56, 4.5 min) | current held at 20 A, `instCap` drops from 168 to ≈7 kW; back to 7 at 100 % as current falls to 0 | not recorded |
 
   - `BMS_userChargeCurrentLimitMode` (0x472 32|3): **2** while mode 6 (cold), **1** with mode 1 (warm, 12-09), **0** from the mode-7 switch, **3** from ≈80 % SoC to the end (12-07 20:28:13 at 80.4 %, 12-09 04:30:19 at 80.5 %, also 12-06 at 80.3 %): the "Battery Almost Full" message (12-06). Back to 0 when unplugged.
+  - **Session of 2026-12-10** (`can-log-comma-2026-12-10-191206`, `-193044`, `-200407`, `-201916`; MST; read 2026-12-11 with `tools/charge.py`): plugged in 19:24:44, unplugged 20:12:12, 47.2 → 100 %, pack up to 61.7 kW (165.8 A). The heater ran 5.2–5.7 kW on the drive in (preconditioning).
+    - Mode 1 at plug-in (19:24:44, user 0→1 at 19:25:14), **no 13**; mode 6 from 19:25:38 (user 2, then **user 1 with mode 6** 19:29:04–19:42:52, then 2); 6→7 at 19:43:13 with minPack 35.0–35.4 °C at 78 % (the same ≈35 °C release); user 2→0 at 19:43:22, 0→3 at 19:44:41 (80.3 %); mode 4 20:05:44–20:09:55 (99.4–100 %, 20 A, instCap 7.4 kW), then **back to 7** at 100 % until unplug.
+    - **Station limit, 19:31:30–19:40:00:** `voltageRegCurrentTarget` 170–176.5 A but pack current 162.6–166 A (8–11 A short), pack 60.2–61.7 kW, while the mode still said 6 and user 1. 0x472 does not flag a station limit; current below the target by more than ≈5 A does. Elsewhere in the session current follows the target within 0.1 A.
+    - DashPilot labels for it (mapping 13 Starting, 6 Battery Temperature Low, 1/7 Charging, 7 + user 3 Battery Almost Full, 4 Finishing; DashPilot's code not read from here): Charging 54 s → Battery Temperature Low 17.6 min (wrong during the station limit) → Charging 88 s → Battery Almost Full → Finishing 4.2 min → Battery Almost Full again. Suggested to DashPilot (owner's call): show a station limit when current < target − 5 A for ≥ 5 s, ahead of mode 6.
   - The 12-07 session restarted twice (20:35:32 and 20:41:27: mode 7 → 0 → 13 → 7 within 30 s, current dipping), probably the charger's.
   - Suggested value names for the owner's DBC (not in this repo; names for 13, 1 and 4 are guesses until the dash text is known):
     ```
