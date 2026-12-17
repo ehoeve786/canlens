@@ -1,6 +1,6 @@
 # Handoff
 
-Last updated: 2026-12-17 ≈02:05 Z.
+Last updated: 2026-12-17 ≈02:30 Z.
 
 Status of this repo only, for any agent (Claude, Grok, Codex, …) or person who picks it up with no history. Written against `main` at `f1d02d0` (#81). Times are UTC: from GitHub (PR merge times), file mtimes on the comma and phone, or this session's log; "≈" marks approximate ones, and "(Dispatcher)" marks times relayed by the coordinating session and not checked here. `AGENTS.md` has the codebase map and conventions; read it too.
 
@@ -400,6 +400,7 @@ The charging analysis script is **`tools/charge.py`** (in git since 2026-12-10).
 - **CI** (`.github/workflows/build.yml`):
   - On every push: `:core:test` plus the release APK, `:app:lintDebug`, and `emulator` (`:app:connectedDebugAndroidTest` on API 34; the `emulator-tests` artifact has the report and logcat).
   - On `main`: publishes `canlens.apk` to the `latest` release, with `versionCode` = run number.
+- **Claude Code config** (`.claude/`, 2026-12-17): subagents `explorer` (haiku), `fixer` and `checker` (sonnet), and a hook that runs `:core:test` after each edit to Kotlin under `core/` (≈1 s when nothing changed; a cold run took 92 s). Checked on a cloud session: docs edits skip it, a failing probe test returned exit 2 with the Gradle output. See `AGENTS.md` › Conventions.
 - **Logic** that can be tested belongs in `:core`, with a test in `core/src/test/...`.
 - **Docs:** keep `AGENTS.md` and `HANDOFF.md` current in the same commit as any change.
 - **Merging:** squash-merge PRs. Merging and pushing to `main` need the owner's confirmation in the session doing it.

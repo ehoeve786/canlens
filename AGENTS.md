@@ -46,6 +46,12 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 │   └── wrapper/                       # gradle-wrapper.jar + properties
 ├── tools/
 │   └── charge.py                      # charging analysis of a comma recording (pack, BMS limits, temps, heater); Python 3
+├── .claude/                           # Claude Code project config (loaded by every session)
+│   ├── settings.json                  # PostToolUse hook on Edit|Write → hooks/test-after-edit.sh (300 s)
+│   ├── hooks/test-after-edit.sh       # after an edit to core/**/*.kt(s): ./gradlew :core:test; exit 2 + last 40 lines on failure
+│   └── agents/                        # subagents: explorer (haiku; Read/Grep/Glob; ≤200-word summary),
+│                                      #   fixer (sonnet; Read/Edit/Bash; smallest patch, no commits),
+│                                      #   checker (sonnet; Read/Grep/Glob/Bash; patch vs callers, no edits)
 ├── .github/workflows/
 │   └── build.yml                      # :core:test, release APK, lint, emulator tests; publish canlens.apk on main
 │
@@ -199,6 +205,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| 2026-12-17 subagents | `.claude/`: subagents `explorer`, `fixer`, `checker` and a PostToolUse hook that runs `:core:test` after an edit to Kotlin under `core/` (owner's request). No app change. |
 | 2026-12-17 upload note | `HANDOFF.md` › *Recordings storage*: a second asset GitHub left `starter` (2026-12-16 173146 CAN log, replaced after 30 min by design) and the `recordings` release at 968 of 990 assets. Docs only. |
 | [#82](https://github.com/ehoeve786/canlens/pull/82) | `HANDOFF.md`: the DashKit's USB write-lock fix runs (`f097a3b`, drop counter 0). Docs only. |
 | 2026-12-11 charging log | `HANDOFF.md` › *Charging-limit findings*: the 2026-12-10 session (no mode 13, mode 6 with user mode 1, a station limit 19:31–19:40 MST, mode 4 → 7 at 100 %), 0x212 as the station's offer, 0x27D not constant. Docs only. |
@@ -281,6 +288,7 @@ No `TODO`/`FIXME` markers in the Kotlin sources (`XXX` in DBC text is the standa
 - **Keep `AGENTS.md` and `HANDOFF.md` current: update them in the same commit as any change.** `HANDOFF.md` holds the status (branches, release, devices), the ordered to-do with acceptance criteria, and open questions; write both so any agent can pick up cold. This repo only. If the change is a bug fix, feature, or convention shift, adjust the relevant sections (history, files, gaps, commands) in that commit. Do not leave the notes stale.
 - Logic that can be unit-tested belongs in `:core`. Android, UI, and device I/O stay in `:app`.
 - Tests and local checks: `./gradlew :core:test :app:assembleDebug :app:lintDebug` (JDK 17). Emulator tests: `./gradlew :app:connectedDebugAndroidTest` with an emulator or device attached (needs KVM; CI's `emulator` job runs them; `:app:assembleDebugAndroidTest` only compiles them). Logic still goes in `:core` with a unit test; `androidTest` is for MediaStore, JobScheduler and the Compose screens. What needs the real phone, car, DashKit or comma is a numbered list in `HANDOFF.md` › *On-device tests (PocketPilot)*: run only when the owner says they're free, never while driving. Lint is `warningsAsErrors` / `abortOnError`, **no baseline**. Checks that only track Google/Maven version numbers are disabled.
+- **Subagents and the test hook** (`.claude/`, owner's setup 2026-12-17): the main session plans and signs off; `explorer` searches, `fixer` patches, `checker` reviews a patch against its callers; each returns only a short summary. The main session delegates when the owner asks (or has said it's the default). The hook runs `:core:test` after any Edit/Write of `core/**/*.kt(s)` (skips docs and `:app`; `:app` is checked by CI) and feeds a failure back. It does not replace the review rule below.
 - **Before every push that changes code** (owner's standing rule, 2026-12-10): run `/simplify`, then `/code-review` on the diff, and fix what they find or note why not; then push, still with the owner's OK, and mention the review results in the push summary. Docs-only pushes are exempt.
 - Short commit messages and PR descriptions. Recent feature PRs (#23–#27) were **squash-merged** into `main`.
 - Release builds without `RELEASE_KEYSTORE` fail unless `-PallowDebugSignedRelease=true`. CI on this repo has the release key; forks do not.
