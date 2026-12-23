@@ -400,8 +400,9 @@ The charging analysis script is **`tools/charge.py`** (in git since 2026-12-10).
   - Lint uses `warningsAsErrors` with no baseline.
   - Release builds need `RELEASE_KEYSTORE`, or `-PallowDebugSignedRelease=true`.
 - **CI** (`.github/workflows/build.yml`):
-  - On every push: `:core:test` plus the release APK, `:app:lintDebug`, and `emulator` (`:app:connectedDebugAndroidTest` on API 34; the `emulator-tests` artifact has the report and logcat).
-  - On `main`: publishes `canlens.apk` to the `latest` release, with `versionCode` = run number.
+  - On every push: `:core:test` plus the release APK, `:app:lintDebug`, and `emulator` (`:app:connectedDebugAndroidTest` on API 34; the `emulator-tests` artifact, with the report and logcat, is uploaded only when the job fails and kept 3 days; to see a passing run's tests, read the job log).
+  - Artifact retention is short (Actions storage: 0.5 GB free, billed past it; full on 2026-12-23): `canlens-release` and `canlens-mapping` 1 day (the release job takes them minutes later).
+  - On `main`: publishes `canlens.apk` and its R8 mapping `canlens-mapping.txt` to the `latest` release, with `versionCode` = run number. The mapping retraces a crash of that build only; an older build's mapping is gone once its artifact expires.
 - **Claude Code config** (`.claude/`, 2026-12-17): subagents `explorer` (haiku), `fixer` and `checker` (sonnet), and a hook that runs `:core:test` after each edit to Kotlin under `core/` (≈1 s when nothing changed; a cold run took 92 s). Checked on a cloud session: docs edits skip it, a failing probe test returned exit 2 with the Gradle output. See `AGENTS.md` › Conventions.
 - **Logic** that can be tested belongs in `:core`, with a test in `core/src/test/...`.
 - **Docs:** keep `AGENTS.md` and `HANDOFF.md` current in the same commit as any change.
