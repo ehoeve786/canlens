@@ -205,7 +205,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
-| (this PR) | CI keeps artifacts briefly (owner's request: Actions storage full): `canlens-mapping` 90 → 1 day and published beside the APK as `canlens-mapping.txt` on the `latest` release; `emulator-tests` only on failure, 14 → 3 days. Rule added under Conventions. |
+| [#84](https://github.com/ehoeve786/canlens/pull/84) | CI keeps artifacts briefly (owner's request: Actions storage full): `canlens-mapping` 90 → 1 day and published beside the APK as `canlens-mapping.txt` on the `latest` release; `emulator-tests` only on failure, 14 → 3 days. Rule added under Conventions. |
 | 2026-12-23 upload results | `HANDOFF.md` › *Recordings storage*: the stuck `starter` asset was replaced after 30 min, and the roll-over to `recordings-2026-12` at 990 assets worked. Docs only. |
 | 2026-12-17 subagents | `.claude/`: subagents `explorer`, `fixer`, `checker` and a PostToolUse hook that runs `:core:test` after an edit to Kotlin under `core/` (owner's request). No app change. |
 | 2026-12-17 upload note | `HANDOFF.md` › *Recordings storage*: a second asset GitHub left `starter` (2026-12-16 173146 CAN log, replaced after 30 min by design) and the `recordings` release at 968 of 990 assets. Docs only. |
