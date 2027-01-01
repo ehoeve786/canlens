@@ -53,12 +53,13 @@ jobs:
           path: app/build/outputs/apk/release/canlens-release.apk
           # only the release job needs it, minutes later; the APK itself lives on the release
           retention-days: 1
-      # R8 renames classes in the release APK: this file turns a crash's stack trace back into the source's names
+      # R8 renames classes in the release APK: this file turns a crash's stack trace back into the source's names.
+      # Kept for the release job only; the release keeps it beside its APK (Actions storage is billed past 0.5 GB)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: canlens-mapping
           path: app/build/outputs/mapping/release/mapping.txt
-          retention-days: 90
+          retention-days: 1
 
   lint:
     # beside the build: no baseline, any lint warning fails this job
@@ -130,9 +131,10 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          # logcat is kept whatever the result, for a crash's stack trace
+          # logcat is written whatever the result, for a crash's stack trace
           script: ./gradlew :app:connectedDebugAndroidTest; s=$?; adb logcat -d > app/build/emulator-logcat.txt; exit $s
-      - if: always()
+      # only a failure's report and logcat are kept, and briefly: Actions storage is billed past 0.5 GB
+      - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: emulator-tests
@@ -140,7 +142,7 @@ jobs:
             app/build/reports/androidTests/connected
             app/build/outputs/androidTest-results
             app/build/emulator-logcat.txt
-          retention-days: 14
+          retention-days: 3
 
   publish:
     needs: build
@@ -158,6 +160,10 @@ jobs:
         with:
           name: canlens-release
           path: ${{ runner.temp }}/apk
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: canlens-mapping
+          path: ${{ runner.temp }}/mapping
       - name: Publish main's APK as the "latest" release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -166,4 +172,5 @@ jobs:
           git push -f origin HEAD:refs/tags/latest
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "Latest build" --notes "The newest build of main, replaced on every push."
           gh release edit latest --notes "The newest build of main (${GITHUB_SHA::7}, build ${{ github.run_number }}), replaced on every push."
-          gh release upload latest "$RUNNER_TEMP/canlens.apk" --clobber
+          cp "$RUNNER_TEMP/mapping/mapping.txt" "$RUNNER_TEMP/canlens-mapping.txt"
+          gh release upload latest "$RUNNER_TEMP/canlens.apk" "$RUNNER_TEMP/canlens-mapping.txt" --clobber

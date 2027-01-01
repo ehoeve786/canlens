@@ -195,7 +195,7 @@ Verified against `git ls-files` (nothing below is generated). Gitignored and not
 | `app/.../Uploads.kt` | `Uploads` (schedule, open files, stream pause, status, persisted 422 counts; the cellular switch reschedules the job), `MediaStoreFiles` (size from the fd, date and generation by column name; delete refuses only a new size or pending), `UploadJob`. |
 | `core/.../RemoteControl.kt` | Remote start/stop/status decisions for `RemoteControlReceiver`: off/token checks (403), start idempotent per source (409 for the other source), stop idempotent, answer JSON. |
 | `tools/charge.py` | Charging analysis of a comma recording, per time bin: 0x132 pack V/A/kW, 0x292 SoC and capability, 0x212, 0x312 (mux), 0x332, 0x3A1 heater, 0x472 limit target and modes; then 0x472 mode changes and raw 0x27D / 0x29D / 0x472. Layouts: `HANDOFF.md` › *Charging-limit findings*. Not part of the app or CI. |
-| `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; `emulator`: `:app:connectedDebugAndroidTest` on an API 34 `aosp_atd` x86_64 emulator (KVM, AVD snapshot cached by `actions/cache`; report, results and logcat as the `emulator-tests` artifact); on `main`, publish `canlens.apk` to the `latest` release (`versionCode` = run number). |
+| `.github/workflows/build.yml` | On push: `:core:test` + release APK; `:app:lintDebug`; `emulator`: `:app:connectedDebugAndroidTest` on an API 34 `aosp_atd` x86_64 emulator (KVM, AVD snapshot cached by `actions/cache`; report, results and logcat as the `emulator-tests` artifact, on failure only, kept 3 days); on `main`, publish `canlens.apk` and `canlens-mapping.txt` (R8 mapping of that APK) to the `latest` release (`versionCode` = run number). The APK and mapping artifacts are kept 1 day. |
 
 Community DBC URLs (in `SignalState.COMMUNITY`): opendbc `tesla_model3_party.dbc`, `tesla_model3_vehicle.dbc`, joshwardell `Model3CAN.dbc`.
 
@@ -205,6 +205,7 @@ Recent `main` history, newest first. #22 is a merge commit; #23–#27 were squas
 
 | PR | What landed |
 |---|---|
+| [#84](https://github.com/ehoeve786/canlens/pull/84) | CI keeps artifacts briefly (owner's request: Actions storage full): `canlens-mapping` 90 → 1 day and published beside the APK as `canlens-mapping.txt` on the `latest` release; `emulator-tests` only on failure, 14 → 3 days. Rule added under Conventions. |
 | 2026-12-23 upload results | `HANDOFF.md` › *Recordings storage*: the stuck `starter` asset was replaced after 30 min, and the roll-over to `recordings-2026-12` at 990 assets worked. Docs only. |
 | 2026-12-17 subagents | `.claude/`: subagents `explorer`, `fixer`, `checker` and a PostToolUse hook that runs `:core:test` after an edit to Kotlin under `core/` (owner's request). No app change. |
 | 2026-12-17 upload note | `HANDOFF.md` › *Recordings storage*: a second asset GitHub left `starter` (2026-12-16 173146 CAN log, replaced after 30 min by design) and the `recordings` release at 968 of 990 assets. Docs only. |
@@ -298,4 +299,5 @@ No `TODO`/`FIXME` markers in the Kotlin sources (`XXX` in DBC text is the standa
 - Release builds without `RELEASE_KEYSTORE` fail unless `-PallowDebugSignedRelease=true`. CI on this repo has the release key; forks do not.
 - Every push to `main` that passes build publishes [canlens.apk](https://github.com/ehoeve786/canlens/releases/download/latest/canlens.apk) on the `latest` release. Notes include the short SHA and `build N` (`github.run_number`).
 - Do not commit secrets, API keys, or token files. Keys live in `SecretStore` on the phone.
+- **Keep Actions artifact retention short** (owner's rule, 2026-12-23: the account's 0.5 GB of free Actions storage ran out): artifact retention ≤ 3 days; the repo's default (and cap) for artifacts and logs is 3 days, set by the owner on 2026-12-23. In workflows, `retention-days` 3 at most, 1 for APKs and other large files; upload debugging artifacts only on failure (`if: failure()`). Anything worth keeping goes on a release (release assets don't count).
 - Suggestions are for review: 0.7+ start ticked; below 0.7 they sit with “unnamed fields” until that chip is on.
